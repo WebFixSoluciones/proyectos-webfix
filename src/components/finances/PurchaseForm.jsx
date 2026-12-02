@@ -17,6 +17,7 @@ import { getEcuadorDateString, consultarAutorizacionSRI, consultarRucSri, valida
 import { verifyPurchaseSriXml } from '../../services/purchaseSriVerification';
 import { parsePurchaseInvoiceXml, matchesCompanyRuc } from '../../services/purchaseXml';
 import { analizarComprobanteConGemini, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
+import { buildPurchaseCreatedProductPayload } from '../../utils/purchaseProductHelpers';
 import { sincronizarCompra } from '../../services/integracionFinanzasService';
 import { getCuentas } from '../../services/bancosService';
 import { auth } from '../../firebase';
@@ -90,8 +91,9 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
   const [showProductResults, setShowProductResults] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [creatingForItemIdx, setCreatingForItemIdx] = useState(null);
+  const [bulkCreatingProducts, setBulkCreatingProducts] = useState(false);
   const [localCreatedProducts, setLocalCreatedProducts] = useState([]);
-  const [newProduct, setNewProduct] = useState({ name: '', sku: '', cost: 0, price: 0, category: '', iva: 15, unit: 'unidad' });
+  const [newProduct, setNewProduct] = useState({ name: '', sku: '', cost: '', price: '', taxMode: 'INCLUIDO', category: '', iva: 15, unit: 'unidad' });
 
   const allProducts = [
     ...products,
@@ -169,18 +171,22 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     calcCostImpact(prod.id, item.price, 1);
   };
 
-  // Update item field (vincular productId NO recalcula ni altera los totales fiscales del XML/PDF)
+  // Update item field (vincular productId o marcar skipInventory NO recalcula ni altera los totales fiscales del XML/PDF)
   const handleItemChange = (idx, field, value) => {
     const items = [...form.items];
-    items[idx] = { ...items[idx], [field]: value };
     if (field === 'productId') {
-      items[idx].unmatched = !value;
+      if (value === '__SKIP_INVENTORY__') {
+        items[idx] = { ...items[idx], productId: '', skipInventory: true, unmatched: false };
+      } else {
+        items[idx] = { ...items[idx], productId: value, skipInventory: false, unmatched: !value };
+      }
       setForm(prev => ({ ...prev, items }));
-      if (value) {
+      if (value && value !== '__SKIP_INVENTORY__') {
         calcCostImpact(value, Number(items[idx].price), Number(items[idx].quantity));
       }
       return;
     }
+    items[idx] = { ...items[idx], [field]: value };
     if (field === 'quantity' || field === 'price' || field === 'discount') {
       const qty = Number(items[idx].quantity) || 0;
       const price = Number(items[idx].price) || 0;
@@ -198,16 +204,16 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     setForm(prev => ({ ...prev, items, ...recalcTotals(items, prev.otrosImpuestos) }));
   };
 
-  // Open inline product creation prefilled from an unmatched PDF/XML item
+  // Open inline product creation prefilled with exact invoice cost (nunca inventa PVP)
   const openCreateProductForItem = (idx) => {
     const item = form.items[idx];
     if (!item) return;
-    const cost = Number(item.price) || 0;
     setNewProduct({
       name: item.name || '',
       sku: item.sku || '',
-      cost,
-      price: cost > 0 ? Number((cost * 1.25).toFixed(2)) : 0,
+      cost: item.price !== undefined && item.price !== null ? String(item.price) : '',
+      price: '',
+      taxMode: 'INCLUIDO',
       category: 'general',
       iva: Number(item.ivaCategory ?? 15),
       unit: 'unidad'
@@ -216,35 +222,103 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     setShowCreateProduct(true);
   };
 
-  // Create new product on the fly (y vincular a la línea si vino desde un ítem del PDF/XML)
-  const handleCreateProduct = async () => {
-    const cleanName = String(newProduct.name || '').trim();
-    if (!cleanName) { showToast?.('Ingresa al menos el nombre del producto', 'warning'); return; }
-    const prodId = `prod_${Date.now()}`;
-    const rawSku = String(newProduct.sku || '').trim().toUpperCase();
-    const skuCollision = rawSku && allProducts.some(p => String(p.sku || '').trim().toUpperCase() === rawSku);
-    const finalSku = (!rawSku || skuCollision) ? `SKU-${Date.now().toString().slice(-6)}` : rawSku;
-    const costNum = Math.max(0, Number(newProduct.cost) || 0);
-    const salePriceNum = Math.max(0, Number(newProduct.price) || costNum);
-    const prod = {
-      id: prodId, name: cleanName, sku: finalSku, type: 'PRODUCT',
-      cost: costNum, price: salePriceNum,
-      baseCost: costNum, stock: 0,
-      category: newProduct.category || 'general', ivaPorcentaje: Number(newProduct.iva ?? 15),
-      unit: newProduct.unit || 'unidad', createdAt: new Date().toISOString()
-    };
+  // Mark all unassigned lines as non-inventory expense (permite facturas mixtas sin inventar productos falsos)
+  const handleMarkUnassignedAsExpense = () => {
+    setForm(prev => ({
+      ...prev,
+      items: prev.items.map(item => (!item.productId && !item.skipInventory
+        ? { ...item, skipInventory: true, unmatched: false }
+        : item))
+    }));
+    showToast?.('Líneas faltantes marcadas como gasto sin movimiento de stock. Los totales de la factura se mantienen intactos.', 'info');
+  };
+
+  // Auto-create all unassigned lines in inventory with exact invoice cost and PVP pending ($0, hidden in POS until priced)
+  const handleBulkCreateUnassignedProducts = async () => {
+    if (bulkCreatingProducts) return;
+    const pendingIndices = form.items
+      .map((item, idx) => (!item.productId && !item.skipInventory ? idx : -1))
+      .filter(idx => idx >= 0);
+    if (!pendingIndices.length) return;
+
+    setBulkCreatingProducts(true);
     try {
-      const saved = await productRepository.create({
+      const updatedItems = [...form.items];
+      const createdBatch = [];
+      const takenSkus = allProducts.map(p => p.sku);
+
+      for (let stepIdx = 0; stepIdx < pendingIndices.length; stepIdx++) {
+        const idx = pendingIndices[stepIdx];
+        const item = updatedItems[idx];
+        const prodId = `prod_${Date.now()}_${stepIdx}`;
+        const createPayload = buildPurchaseCreatedProductPayload({
+          id: prodId,
+          name: item.name || `Producto ${idx + 1}`,
+          sku: item.sku || '',
+          existingSkus: takenSkus,
+          baseCost: Number(item.price) || 0,
+          salePriceInput: '',
+          taxRate: Number(item.ivaCategory ?? 15),
+          taxMode: 'INCLUIDO',
+          unit: 'unidad',
+          fallbackSeed: `${Date.now()}${stepIdx}`
+        });
+        const saved = await productRepository.create(createPayload);
+        takenSkus.push(createPayload.sku);
+        const normalized = { ...createPayload, ...normalizeProduct(saved), id: saved.id || prodId };
+        createdBatch.push(normalized);
+        updatedItems[idx] = {
+          ...item,
+          productId: normalized.id,
+          sku: normalized.sku,
+          skipInventory: false,
+          unmatched: false
+        };
+      }
+
+      setLocalCreatedProducts(prev => [...prev, ...createdBatch]);
+      setForm(prev => ({ ...prev, items: updatedItems }));
+      showToast?.(
+        `${createdBatch.length} producto(s) creados con su costo exacto de factura y PVP pendiente (ocultos en POS hasta que definas su precio en Inventario).`,
+        'success'
+      );
+    } catch (err) {
+      showToast?.(err?.message || 'Error al crear los productos faltantes.', 'error');
+    } finally {
+      setBulkCreatingProducts(false);
+    }
+  };
+
+  // Create new product on the fly (costo exacto, PVP real opcional sin márgenes inventados)
+  const handleCreateProduct = async () => {
+    const prodId = `prod_${Date.now()}`;
+    let createPayload;
+    try {
+      createPayload = buildPurchaseCreatedProductPayload({
         id: prodId,
-        type: 'STANDARD',
-        inventoryType: 'PHYSICAL',
-        name: prod.name,
-        sku: prod.sku,
-        salePrice: salePriceNum,
-        baseCost: costNum,
-        taxRate: Number(newProduct.iva ?? 15)
+        name: newProduct.name,
+        sku: newProduct.sku,
+        existingSkus: allProducts.map(p => p.sku),
+        baseCost: Number(newProduct.cost) || 0,
+        salePriceInput: newProduct.price,
+        taxRate: Number(newProduct.iva ?? 15),
+        taxMode: newProduct.taxMode || 'INCLUIDO',
+        unit: newProduct.unit || 'unidad'
       });
-      const normalized = { ...prod, ...normalizeProduct(saved), id: saved.id || prodId };
+    } catch (validationErr) {
+      showToast?.(validationErr.message || 'Revisa los datos del producto.', 'warning');
+      return;
+    }
+
+    try {
+      const saved = await productRepository.create(createPayload);
+      const normalized = {
+        ...createPayload,
+        ...normalizeProduct(saved),
+        id: saved.id || prodId,
+        cost: createPayload.baseCost,
+        baseCost: createPayload.baseCost
+      };
       setLocalCreatedProducts(prev => [...prev, normalized]);
       if (creatingForItemIdx !== null && form.items[creatingForItemIdx]) {
         const items = [...form.items];
@@ -252,18 +326,29 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
           ...items[creatingForItemIdx],
           productId: normalized.id,
           sku: normalized.sku,
+          skipInventory: false,
           unmatched: false
         };
         setForm(prev => ({ ...prev, items }));
         calcCostImpact(normalized.id, Number(items[creatingForItemIdx].price), Number(items[creatingForItemIdx].quantity));
-        showToast?.(`Producto "${normalized.name}" creado y vinculado a la línea.`, 'success');
+        showToast?.(
+          createPayload.showInSales
+            ? `Producto "${normalized.name}" creado (PVP $${createPayload.precio_con_iva.toFixed(2)} inc. IVA) y vinculado.`
+            : `Producto "${normalized.name}" creado con costo exacto $${createPayload.baseCost.toFixed(2)} (PVP pendiente en Inventario) y vinculado.`,
+          'success'
+        );
       } else {
         handleAddProduct(normalized);
-        showToast?.('Producto creado y agregado a la compra', 'success');
+        showToast?.(
+          createPayload.showInSales
+            ? `Producto creado y agregado a la compra (PVP $${createPayload.precio_con_iva.toFixed(2)} inc. IVA).`
+            : 'Producto creado con costo exacto (PVP pendiente en Inventario) y agregado.',
+          'success'
+        );
       }
       setShowCreateProduct(false);
       setCreatingForItemIdx(null);
-      setNewProduct({ name: '', sku: '', cost: 0, price: 0, category: '', iva: 15, unit: 'unidad' });
+      setNewProduct({ name: '', sku: '', cost: '', price: '', taxMode: 'INCLUIDO', category: '', iva: 15, unit: 'unidad' });
     } catch (err) {
       showToast?.(err?.message || 'Error al crear producto', 'error');
     }
@@ -471,10 +556,10 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
         showToast?.('Agrega al menos un producto a la compra con inventario.', 'warning');
         return;
       }
-      const missingItem = form.items.find(item => !item.productId);
+      const missingItem = form.items.find(item => !item.productId && !item.skipInventory);
       if (missingItem) {
         setStep(2);
-        showToast?.(`Asigna o crea un producto de inventario para "${missingItem.name || 'una línea'}".`, 'warning');
+        showToast?.(`Para "${missingItem.name || 'una línea'}": vincúlala a un producto, créala con "+ Crear" o márcala como "Sin inventario (solo gasto)".`, 'warning');
         return;
       }
     }
@@ -518,8 +603,11 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     };
 
     try {
-      if (form.purchaseType === 'con_inventario') {
-        for (const productId of new Set(form.items.map(item => item.productId))) {
+      const stockLinkedItems = form.purchaseType === 'con_inventario'
+        ? form.items.filter(item => item.productId && !item.skipInventory)
+        : [];
+      if (stockLinkedItems.length > 0) {
+        for (const productId of new Set(stockLinkedItems.map(item => item.productId))) {
           const productSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'inventory_products', productId));
           if (!productSnap.exists() || !tracksStock(productSnap.data())) throw new Error('Una línea no corresponde a un producto físico activo en inventario.');
         }
@@ -614,7 +702,7 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
       persistedId.current = docId;
       sriStatus = payload.sriStatus;
 
-      if (form.purchaseType === 'con_inventario' && form.items.length > 0) await registerTransactionInventory(db, appId, payload);
+      if (form.purchaseType === 'con_inventario' && stockLinkedItems.length > 0) await registerTransactionInventory(db, appId, payload);
 
       {
         const compraData = {
@@ -958,29 +1046,138 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                   </UiBox>
                 )}
               </UiBox>
-              <UiButton type="button" onClick={() => { setCreatingForItemIdx(null); setShowCreateProduct(true); }} {...{"size":"2","className":"flex items-center gap-1"}}>
+              <UiButton
+                type="button"
+                onClick={() => {
+                  setCreatingForItemIdx(null);
+                  setNewProduct({ name: '', sku: '', cost: '', price: '', taxMode: 'INCLUIDO', category: 'general', iva: 15, unit: 'unidad' });
+                  setShowCreateProduct(true);
+                }}
+                {...{"size":"2","className":"flex items-center gap-1"}}
+              >
                 <Plus size={12} /> El producto no existe? Crear nuevo
               </UiButton>
 
-              {/* Create product modal */}
-              {showCreateProduct && (
-                <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--gray-2)"},"className":"p-3 space-y-2"}}>
-                  <UiBox {...{"className":"grid grid-cols-2 gap-2"}}>
-                    <UiInput value={newProduct.name} onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))} placeholder="Nombre *" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput value={newProduct.sku} onChange={e => setNewProduct(p => ({ ...p, sku: e.target.value }))} placeholder="SKU (opcional)" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput type="number" step="0.01" value={newProduct.cost || ''} onChange={e => setNewProduct(p => ({ ...p, cost: e.target.value }))} placeholder="Costo $" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput type="number" step="0.01" value={newProduct.price || ''} onChange={e => setNewProduct(p => ({ ...p, price: e.target.value }))} placeholder="PVP $" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput value={newProduct.category} onChange={e => setNewProduct(p => ({ ...p, category: e.target.value }))} placeholder="Categoria" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput value={newProduct.unit} onChange={e => setNewProduct(p => ({ ...p, unit: e.target.value }))} placeholder="Unidad" {...{"size":"2","color":"gray","className":"w-full"}} />
-                  </UiBox>
-                  <UiBox {...{"className":"flex gap-2"}}>
-                    <UiButton type="button" onClick={() => { setShowCreateProduct(false); setCreatingForItemIdx(null); }} {...{"variant":"surface","color":"blue","size":"2","className":"flex-1"}}>Cancelar</UiButton>
-                    <UiButton type="button" onClick={handleCreateProduct} {...{"variant":"solid","color":"blue","size":"2","className":"flex-1"}}>
-                      {creatingForItemIdx !== null ? 'Crear y Vincular Línea' : 'Crear y Agregar'}
-                    </UiButton>
-                  </UiBox>
-                </UiBox>
-              )}
+              {/* Banner inteligente para líneas del PDF/XML aún no registradas en inventario */}
+              {(() => {
+                const unassignedCount = form.items.filter(it => !it.productId && !it.skipInventory).length;
+                if (unassignedCount === 0) return null;
+                return (
+                  <div className="p-3.5 rounded-xl bg-[#FCFBE7] border border-[#F0DF8A] space-y-2.5 text-xs">
+                    <div className="text-[#866308] font-bold">
+                      {unassignedCount} ítem(s) de la factura no están registrados en tu inventario.
+                    </div>
+                    <p className="text-[11px] text-[#696969] leading-relaxed">
+                      Puedes vincular cada línea a un producto existente, crearla con su <strong>costo exacto</strong> (sin inventar PVP), o marcarla como <strong>gasto sin stock</strong> si no es mercadería inventariable.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={bulkCreatingProducts}
+                        onClick={handleBulkCreateUnassignedProducts}
+                        className="px-3 py-1.5 rounded-lg bg-[#0b996f] hover:bg-[#004227] text-white text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {bulkCreatingProducts ? 'Creando productos…' : `Crear ${unassignedCount} faltante(s) (PVP por definir)`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkCreatingProducts}
+                        onClick={handleMarkUnassignedAsExpense}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-[#fafafa] text-[#1b1b1b] border border-[#e3e3e3] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Marcar faltantes como gasto (sin stock)
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Create product panel (etiquetas claras, costo exacto y PVP opcional sin márgenes inventados) */}
+              {showCreateProduct && (() => {
+                const previewRate = (Number(newProduct.iva ?? 15) || 0) / 100;
+                const hasPvp = newProduct.price !== '' && Number(newProduct.price) > 0;
+                const rawPvp = Number(newProduct.price) || 0;
+                const previewSinIva = hasPvp
+                  ? (newProduct.taxMode === 'INCLUIDO' && previewRate > 0 ? rawPvp / (1 + previewRate) : rawPvp)
+                  : 0;
+                const previewConIva = hasPvp
+                  ? (newProduct.taxMode === 'INCLUIDO' ? rawPvp : rawPvp * (1 + previewRate))
+                  : 0;
+                const previewIvaVal = Math.max(0, previewConIva - previewSinIva);
+
+                return (
+                  <div className="p-4 rounded-xl border border-[#b3f4cb] bg-[#f8fff9] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-[#004227]">
+                        {creatingForItemIdx !== null
+                          ? `Crear y vincular producto para línea #${creatingForItemIdx + 1}`
+                          : 'Crear nuevo producto en inventario'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setShowCreateProduct(false); setCreatingForItemIdx(null); }}
+                        className="text-[11px] font-semibold text-[#696969] hover:text-[#1b1b1b] cursor-pointer"
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">Nombre del producto *</label>
+                        <UiInput value={newProduct.name} onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))} placeholder="Ej: Mouse inalámbrico" size="2" color="gray" className="w-full" />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">SKU / Código (opcional)</label>
+                        <UiInput value={newProduct.sku} onChange={e => setNewProduct(p => ({ ...p, sku: e.target.value }))} placeholder="Se genera automático si queda vacío" size="2" color="gray" className="w-full font-mono" />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">Costo unitario de compra ($) *</label>
+                        <UiInput type="number" step="0.0001" min="0" value={newProduct.cost} onChange={e => setNewProduct(p => ({ ...p, cost: e.target.value }))} placeholder="0.00" size="2" color="gray" className="w-full font-mono" />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">Tarifa IVA (%)</label>
+                        <UiSelect value={String(newProduct.iva ?? 15)} onChange={e => setNewProduct(p => ({ ...p, iva: Number(e.target.value) }))} size="2" color="gray" className="w-full">
+                          <option value="15">IVA 15%</option>
+                          <option value="12">IVA 12%</option>
+                          <option value="5">IVA 5%</option>
+                          <option value="0">IVA 0% (Exento / No objeto)</option>
+                        </UiSelect>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">PVP de venta ($ — dejar vacío si definirás luego)</label>
+                        <UiInput type="number" step="0.01" min="0" value={newProduct.price} onChange={e => setNewProduct(p => ({ ...p, price: e.target.value }))} placeholder="Opcional (definir luego en Inventario)" size="2" color="gray" className="w-full font-mono" />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#474747] mb-1">El PVP ingresado es…</label>
+                        <UiSelect value={newProduct.taxMode || 'INCLUIDO'} onChange={e => setNewProduct(p => ({ ...p, taxMode: e.target.value }))} size="2" color="gray" className="w-full">
+                          <option value="INCLUIDO">Precio final (IVA incluido)</option>
+                          <option value="EXCLUIDO">Precio base (más IVA)</option>
+                        </UiSelect>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-white border border-[#e3e3e3] text-[11px] text-[#474747]">
+                      {hasPvp ? (
+                        <span>
+                          Costo exacto: <strong>${(Number(newProduct.cost) || 0).toFixed(2)}</strong> · PVP sin IVA: <strong>${previewSinIva.toFixed(2)}</strong> · IVA ({newProduct.iva}%): <strong>${previewIvaVal.toFixed(2)}</strong> · Precio al público: <strong className="text-[#004227]">${previewConIva.toFixed(2)}</strong>
+                        </span>
+                      ) : (
+                        <span>
+                          Se guardará con costo exacto <strong>${(Number(newProduct.cost) || 0).toFixed(2)}</strong> y <strong>PVP pendiente ($0.00)</strong>. Quedará oculto en el POS hasta que definas su precio de venta en Inventario.
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <UiButton type="button" onClick={() => { setShowCreateProduct(false); setCreatingForItemIdx(null); }} variant="surface" color="gray" size="2" className="flex-1">Cancelar</UiButton>
+                      <UiButton type="button" onClick={handleCreateProduct} variant="solid" color="green" size="2" className="flex-1">
+                        {creatingForItemIdx !== null ? 'Crear y Vincular Línea' : 'Crear y Agregar'}
+                      </UiButton>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Items table */}
               {form.items.length > 0 && (
@@ -1004,21 +1201,31 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                             {item.sku && <UiBox {...{"style":{"color":"var(--gray-11)"}}} className="text-[11px] font-mono">{item.sku}</UiBox>}
                             {form.purchaseType === 'con_inventario' && (
                               <div className="flex items-center gap-1.5 mt-1">
-                                <UiSelect value={item.productId || ''} onChange={e => handleItemChange(idx, 'productId', e.target.value)}
-                                  aria-label={`Producto de inventario para ${item.name}`} {...{"size":"2","color":"gray","className":"flex-1 min-w-0"}}>
-                                  <option value="">Asignar producto de inventario</option>
+                                <UiSelect
+                                  value={item.skipInventory ? '__SKIP_INVENTORY__' : (item.productId || '')}
+                                  onChange={e => handleItemChange(idx, 'productId', e.target.value)}
+                                  aria-label={`Producto de inventario para ${item.name}`}
+                                  {...{"size":"2","color":"gray","className":"flex-1 min-w-0"}}
+                                >
+                                  <option value="">Asignar producto de inventario…</option>
+                                  <option value="__SKIP_INVENTORY__">— Sin inventario (solo gasto / no suma stock) —</option>
                                   {allProducts.filter(tracksStock).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku || p.id}</option>)}
                                 </UiSelect>
-                                {!item.productId && (
+                                {!item.productId && !item.skipInventory && (
                                   <button
                                     type="button"
                                     onClick={() => openCreateProductForItem(idx)}
-                                    title="Crear este producto en inventario y vincularlo"
+                                    title="Crear este producto en inventario con su costo exacto y vincularlo"
                                     className="px-2 py-1 rounded-lg border border-[#b3f4cb] bg-[#e8fedf] hover:bg-[#d1fae5] text-[#004227] text-[11px] font-bold shrink-0 cursor-pointer"
                                   >
                                     + Crear
                                   </button>
                                 )}
+                              </div>
+                            )}
+                            {item.skipInventory && (
+                              <div className="mt-1 text-[11px] font-medium text-[#696969]">
+                                Se registrará solo en contabilidad (sin modificar stock).
                               </div>
                             )}
                             {costImpacts[item.productId] && !costImpacts[item.productId].isNew && (

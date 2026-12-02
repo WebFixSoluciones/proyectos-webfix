@@ -134,7 +134,7 @@ export async function registerTransactionInventory(db, appId, transaction, rever
   const entry = reverse ? sale !== creditNote : sale === creditNote;
   const operations = reverse && saved.inventoryEntries?.length
     ? saved.inventoryEntries.map(row => ({ productId: row.productId, quantity: Math.abs(row.quantity), unitCost: row.unitCost, branchId: row.branchId, type: row.quantity < 0 ? 'CUSTOMER_RETURN' : 'NEGATIVE_ADJUSTMENT', referenceId: `${transaction.id}:reversal` }))
-    : (transaction.items || []).filter(item => item.productId).map(item => ({ productId: item.productId, quantity: Number(item.quantity), unitCost: entry ? Number(reverse ? item.kardexCost ?? 0 : item.price ?? 0) : 0, branchId: transaction.branchId || branchForWarehouse(transaction.bodega), type: entry ? (sale ? 'CUSTOMER_RETURN' : 'PURCHASE_RECEIPT') : (sale ? 'SALE' : 'NEGATIVE_ADJUSTMENT'), referenceId: `${transaction.id}${reverse ? ':reversal' : ''}` }));
+    : (transaction.items || []).filter(item => item.productId && !item.skipInventory).map(item => ({ productId: item.productId, quantity: Number(item.quantity), unitCost: entry ? Number(reverse ? item.kardexCost ?? 0 : item.price ?? 0) : 0, branchId: transaction.branchId || branchForWarehouse(transaction.bodega), type: entry ? (sale ? 'CUSTOMER_RETURN' : 'PURCHASE_RECEIPT') : (sale ? 'SALE' : 'NEGATIVE_ADJUSTMENT'), referenceId: `${transaction.id}${reverse ? ':reversal' : ''}` }));
   if (!operations.length) return [];
   return registerInventoryOperations(db, appId, operations, { document: { collection: 'finances_transactions', id: transaction.id, flag: 'inventarioRegistrado', value: !reverse, data: { inventoryStatus: reverse ? 'reversed' : 'complete' } } });
 }

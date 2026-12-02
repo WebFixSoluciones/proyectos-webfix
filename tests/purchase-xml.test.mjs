@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMParser } from '@xmldom/xmldom';
 import { parsePurchaseInvoiceXml, matchesCompanyRuc } from '../src/services/purchaseXml.js';
+import { buildPurchaseCreatedProductPayload, normalizeNewProductSku } from '../src/utils/purchaseProductHelpers.js';
 import { collectZeroInventoryItems } from '../src/services/inventoryZero.js';
 import { branchBalanceFor } from '../src/services/inventoryBalance.js';
 
@@ -71,4 +72,58 @@ test('purchase XML handles UTF-8 BOM, whitespace before <?xml, small-item tarifa
   const parsedLiq = parsePurchaseInvoiceXml(liqXml, [], DOMParser);
   assert.equal(parsedLiq.documentType, 'liquidacion');
   assert.equal(parsedLiq.total, 57.5);
+});
+
+test('buildPurchaseCreatedProductPayload preserves exact invoice cost, never invents PVP, and handles INCLUIDO/EXCLUIDO IVA accurately', () => {
+  // Sin PVP ingresado: costo exacto, PVP $0 y oculto en POS (no inventa márgenes ni copia el costo)
+  const pending = buildPurchaseCreatedProductPayload({
+    id: 'prod_1',
+    name: 'Cable HDMI 2m',
+    sku: 'A1',
+    existingSkus: ['SKU-A1'],
+    baseCost: 3.45,
+    salePriceInput: '',
+    taxRate: 15,
+    taxMode: 'INCLUIDO',
+    fallbackSeed: 123456
+  });
+  assert.equal(pending.baseCost, 3.45);
+  assert.equal(pending.salePrice, 0);
+  assert.equal(pending.precio_sin_iva, 0);
+  assert.equal(pending.precio_con_iva, 0);
+  assert.equal(pending.showInSales, false);
+  assert.ok(pending.sku.length >= 3);
+  assert.notEqual(pending.sku, 'SKU-A1');
+
+  // Con PVP final $11.50 IVA 15% incluido -> precio_sin_iva = $10.00 exacto
+  const incl = buildPurchaseCreatedProductPayload({
+    id: 'prod_2',
+    name: 'Mouse Pro',
+    sku: 'MSE-01',
+    baseCost: 6,
+    salePriceInput: '11.50',
+    taxRate: 15,
+    taxMode: 'INCLUIDO'
+  });
+  assert.equal(incl.baseCost, 6);
+  assert.equal(incl.precio_con_iva, 11.5);
+  assert.equal(incl.precio_sin_iva, 10);
+  assert.equal(incl.salePrice, 10);
+  assert.equal(incl.tax_mode, 'INCLUIDO');
+  assert.equal(incl.showInSales, true);
+
+  // Con PVP base $10.00 más IVA 15% -> precio_con_iva = $11.50 exacto
+  const excl = buildPurchaseCreatedProductPayload({
+    id: 'prod_3',
+    name: 'Teclado Pro',
+    sku: 'TEC-01',
+    baseCost: 6,
+    salePriceInput: '10',
+    taxRate: 15,
+    taxMode: 'EXCLUIDO'
+  });
+  assert.equal(excl.precio_sin_iva, 10);
+  assert.equal(excl.precio_con_iva, 11.5);
+  assert.equal(excl.tax_mode, 'EXCLUIDO');
+  assert.equal(normalizeNewProductSku('X', []), 'SKU-X');
 });
