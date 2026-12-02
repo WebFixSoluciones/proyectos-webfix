@@ -9,9 +9,9 @@ import { DropdownMenu } from '@radix-ui/themes';
 import { Plus, Search, Trash2, Edit2, FileText, CheckCircle2, Sparkles, AlertTriangle, Eye, Mail, Loader2, Truck, Clock, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, Printer, FileMinus, MessageCircle, MoreHorizontal, Copy, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { doc, deleteDoc, setDoc, getDoc, runTransaction } from '../../services/financeStore.js';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
-import { analizarComprobanteConGemini, parsearXMLComprobante } from '../../services/geminiService';
+import { analizarComprobanteConGemini, parsearXMLComprobante, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
 import { parsePurchaseInvoiceXml } from '../../services/purchaseXml';
-import { getEcuadorDateString, getEcuadorDateTimeString, consultarAutorizacionSRI } from '../../services/sriService';
+import { getEcuadorDateString, getEcuadorDateTimeString, consultarAutorizacionSRI, validarIdentificacion } from '../../services/sriService';
 import { saveSriResult } from '../../services/sriEmission';
 import { notifyAuthorizedInvoice } from '../../services/invoiceNotification';
 import { sriDocumentLinks } from '../../services/sriAuthorization';
@@ -250,38 +250,43 @@ export default function TransactionsView({ transactions, thirdParties, products 
         throw new Error("No se pudieron extraer datos del comprobante.");
       }
 
-      // 3. Identificar o Crear Tercero (Proveedor)
+      // 3. Identificar o Crear Tercero (Proveedor) sin bloquear la lectura si falla escritura o si RUC no es válido aún
       let thirdPartyId = '';
       const cleanSupplierRuc = matchedRucFormat(extracted.ruc);
-      let supplierNameResolved = extracted.razonSocial || '';
+      let supplierNameResolved = String(extracted.razonSocial || '').trim();
       if (cleanSupplierRuc) {
-        const matchedTp = thirdParties.find(tp => String(tp.ruc || '').trim() === cleanSupplierRuc);
+        const matchedTp = thirdParties.find(tp => String(tp.ruc || '').replace(/\D/g, '') === cleanSupplierRuc);
         if (matchedTp) {
           thirdPartyId = matchedTp.id;
           supplierNameResolved = supplierNameResolved || matchedTp.name;
           showToast(`Proveedor encontrado: ${matchedTp.name}`, 'success');
-        } else {
-          const newTpId = `tp_${new Date().getTime()}`;
-          const newTp = {
-            name: supplierNameResolved || 'Nuevo Proveedor Extraído',
-            ruc: cleanSupplierRuc,
-            tipoIdentificacion: cleanSupplierRuc.length === 10 ? 'cedula' : 'ruc',
-            email: extracted.email || '',
-            phone: extracted.phone || '',
-            type: 'proveedor',
-            updatedAt: new Date().toISOString()
-          };
-          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_third_parties', newTpId), newTp);
-          thirdPartyId = newTpId;
-          supplierNameResolved = newTp.name;
-          showToast(`Proveedor creado automáticamente: ${newTp.name}`, 'success');
+        } else if (validarIdentificacion(cleanSupplierRuc, cleanSupplierRuc.length === 10 ? 'cedula' : 'ruc')) {
+          try {
+            const newTpId = `tp_${Date.now()}`;
+            const newTp = {
+              name: supplierNameResolved || 'Nuevo Proveedor Extraído',
+              ruc: cleanSupplierRuc,
+              tipoIdentificacion: cleanSupplierRuc.length === 10 ? 'cedula' : 'ruc',
+              email: extracted.email || '',
+              phone: extracted.phone || '',
+              type: 'proveedor',
+              updatedAt: new Date().toISOString()
+            };
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_third_parties', newTpId), newTp);
+            thirdPartyId = newTpId;
+            supplierNameResolved = newTp.name;
+            showToast(`Proveedor creado automáticamente: ${newTp.name}`, 'success');
+          } catch (tpErr) {
+            console.warn('No se pudo autocrear el proveedor, continuará al formulario:', tpErr);
+          }
         }
       }
 
       // 4. Detectar duplicados
+      const cleanClave = String(extracted.claveAcceso || '').replace(/\D/g, '');
       const isDuplicate = transactions.some(tx =>
         tx.type === 'egreso' && (
-          (extracted.claveAcceso && tx.claveAcceso === extracted.claveAcceso) ||
+          (cleanClave && tx.claveAcceso === cleanClave) ||
           (tx.thirdPartyId === thirdPartyId && tx.documentNumber === extracted.documentNumber && extracted.documentNumber !== '')
         )
       );
@@ -306,6 +311,10 @@ export default function TransactionsView({ transactions, thirdParties, products 
         }
       }
 
+      const mappedItems = parsedXmlPurchase
+        ? (parsedXmlPurchase.items || [])
+        : mapGeminiItemsToPurchaseItems(extracted.items, products);
+
       // 6. Enviar todos los datos completos al flujo de Compras
       const newTxData = {
         id: '',
@@ -313,7 +322,7 @@ export default function TransactionsView({ transactions, thirdParties, products 
         date: extracted.date || getEcuadorDateString(),
         documentType: parsedXmlPurchase?.documentType || 'factura',
         documentNumber: extracted.documentNumber || '',
-        claveAcceso: String(extracted.claveAcceso || '').replace(/\D/g, ''),
+        claveAcceso: cleanClave,
         thirdPartyId,
         supplierId: thirdPartyId,
         thirdPartyName: supplierNameResolved,
@@ -326,15 +335,19 @@ export default function TransactionsView({ transactions, thirdParties, products 
         baseImponible: Number(extracted.baseImponible) || 0,
         ivaPorcentaje: extracted.ivaPorcentaje || 15,
         ivaValor: Number(extracted.ivaValor) || 0,
+        iva5: Number(parsedXmlPurchase?.iva5 || 0),
+        iva12: Number(parsedXmlPurchase?.iva12 || 0),
+        iva15: Number(parsedXmlPurchase?.iva15 || 0),
+        descuento: Number(parsedXmlPurchase?.descuento || 0),
         otrosImpuestos: Number(extracted.otrosImpuestos) || 0,
         retencionFuente: 0,
         retencionIva: 0,
         total: Number(extracted.total) || 0,
-        items: Array.isArray(extracted.items) ? extracted.items : [],
+        items: mappedItems,
         xmlContent: extracted.xmlContent || '',
-        paymentMethod: extracted.paymentMethod || 'transferencia',
+        paymentMethod: parsedXmlPurchase?.paymentMethod || extracted.paymentMethod || 'transferencia',
         paymentStatus: 'pendiente',
-        sriStatus: isXmlFile ? 'pendiente_verificacion' : 'sin_clave',
+        sriStatus: cleanClave.length === 49 ? 'pendiente_verificacion' : 'sin_clave',
         xmlUrl: isXmlFile ? downloadURL : '',
         xmlPath: isXmlFile ? storagePath : '',
         pdfUrl: file.name.toLowerCase().endsWith('.pdf') ? downloadURL : '',
@@ -355,7 +368,8 @@ export default function TransactionsView({ transactions, thirdParties, products 
   };
 
   const matchedRucFormat = (rucStr) => {
-    return String(rucStr).trim();
+    if (!rucStr) return '';
+    return String(rucStr).replace(/\D/g, '').trim();
   };
 
   const handleDragOver = (e) => {

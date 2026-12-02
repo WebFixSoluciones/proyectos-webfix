@@ -5,7 +5,8 @@ import {
   inferMimeType,
   buildFilePart,
   parseGeminiJsonResponse,
-  normalizeExtractedInvoice
+  normalizeExtractedInvoice,
+  mapGeminiItemsToPurchaseItems
 } from '../src/utils/geminiHelpers.js';
 import { callGeminiRest, createGeminiHandler } from '../api/ai/gemini.js';
 
@@ -41,6 +42,25 @@ test('parseGeminiJsonResponse strips markdown fences and normalizeExtractedInvoi
   assert.equal(norm.items[0].name, 'Email Starter');
   assert.equal(norm.items[0].quantity, 3);
   assert.equal(norm.items[0].price, 30);
+  assert.equal(norm.items[0].subtotal, 90);
+
+  const mapped = mapGeminiItemsToPurchaseItems(norm.items, [{ id: 'prod_1', sku: 'WF-CE', name: 'Email Starter' }]);
+  assert.equal(mapped[0].productId, 'prod_1');
+  assert.equal(mapped[0].subtotal, 90);
+  assert.equal(mapped[0].ivaCategory, 15);
+  assert.equal(mapped[0].unmatched, false);
+
+  const shortDoc = normalizeExtractedInvoice({
+    ruc: '179-3231882001',
+    documentNumber: '1-2-45',
+    date: '02-12-2026',
+    items: [{ name: 'Cable', quantity: 2, price: 5 }]
+  });
+  assert.equal(shortDoc.ruc, '1793231882001');
+  assert.equal(shortDoc.documentNumber, '001-002-000000045');
+  assert.equal(shortDoc.date, '2026-12-02');
+  assert.equal(shortDoc.baseImponible, 10);
+  assert.equal(shortDoc.total, 10);
 });
 
 test('callGeminiRest automatically falls back to next free-tier model on 429 or 404', async () => {

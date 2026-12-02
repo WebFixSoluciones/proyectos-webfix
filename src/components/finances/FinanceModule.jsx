@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { getEcuadorDateString, consultarAutorizacionSRI } from '../../services/sriService';
 import { parsePurchaseInvoiceXml } from '../../services/purchaseXml';
-import { analizarComprobanteConGemini } from '../../services/geminiService';
+import { analizarComprobanteConGemini, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
 import { db, storage, appId } from '../../firebase';
 import ValidacionesView from './ValidacionesView';
 import FinanceDashboard from './FinanceDashboard';
@@ -185,7 +185,7 @@ export default function FinanceModule({
   const handleConfirmPurchaseMethod = (method) => {
     setPurchaseMethod(method);
     setShowPurchaseMethodSelect(false);
-    setEditingTx(prev => ({ ...(prev || {}), type: 'egreso', purchaseMethod: method }));
+    setEditingTx(prev => ({ ...(prev || {}), type: 'egreso', purchaseMethod: method, purchaseType: method }));
     setIsModalOpen(true);
   };
 
@@ -269,29 +269,11 @@ export default function FinanceModule({
     try {
       const extracted = await analizarComprobanteConGemini(file);
       if (!extracted) throw new Error('No se pudieron extraer datos del archivo.');
-      const cleanRuc = String(extracted.ruc || '').replace(/\s+/g, '').trim();
+      const cleanRuc = String(extracted.ruc || '').replace(/\D/g, '');
       const matchedSupplier = cleanRuc
-        ? thirdParties.find(t => String(t.ruc || '').trim() === cleanRuc && t.type !== 'cliente')
+        ? thirdParties.find(t => String(t.ruc || '').replace(/\D/g, '') === cleanRuc && t.type !== 'cliente')
         : null;
-      const mappedItems = Array.isArray(extracted.items) && extracted.items.length > 0
-        ? extracted.items.map(it => {
-            const matched = products.find(p =>
-              (it.code && String(p.sku || '').toLowerCase() === String(it.code).toLowerCase()) ||
-              (it.name && String(p.name || '').toLowerCase() === String(it.name).toLowerCase())
-            );
-            return {
-              productId: matched?.id || '',
-              name: matched?.name || it.name,
-              sku: matched?.sku || it.code || '',
-              quantity: Number(it.quantity) || 1,
-              price: Number(it.price) || 0,
-              discount: 0,
-              ivaCategory: [0, 5, 12, 15].includes(Number(it.ivaRate)) ? Number(it.ivaRate) : 15,
-              total: Number(it.total) || Number(((Number(it.quantity) || 1) * (Number(it.price) || 0)).toFixed(2)),
-              unmatched: !matched
-            };
-          })
-        : [];
+      const mappedItems = mapGeminiItemsToPurchaseItems(extracted.items, products);
       reviewPurchase({
         documentType: 'factura',
         documentNumber: extracted.documentNumber || '',

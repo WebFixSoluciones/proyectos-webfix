@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMParser } from '@xmldom/xmldom';
-import { parsePurchaseInvoiceXml } from '../src/services/purchaseXml.js';
+import { parsePurchaseInvoiceXml, matchesCompanyRuc } from '../src/services/purchaseXml.js';
 import { collectZeroInventoryItems } from '../src/services/inventoryZero.js';
 import { branchBalanceFor } from '../src/services/inventoryBalance.js';
 
@@ -53,4 +53,22 @@ test('transfer and adjustment read authoritative branch stock, including legacy 
   assert.equal(branchBalanceFor({ type: 'STANDARD', stock: 5, baseCost: 2 }, 'sucursal-sur-uuid').quantity, 0);
   assert.deepEqual(branchBalanceFor({ type: 'STANDARD', stockByBranch: { sur: { quantity: 3, averageCost: 4 } } }, 'sur'), { quantity: 3, averageCost: 4 });
   assert.equal(branchBalanceFor({ type: 'SERVICE', stock: 10 }, 'sucursal-central-uuid').quantity, 0);
+});
+
+test('purchase XML handles UTF-8 BOM, whitespace before <?xml, small-item tarifa, and liquidacionCompra', () => {
+  const bomWrapped = `\uFEFF\n  <?xml version="1.0" encoding="UTF-8"?>\n  <autorizacion><comprobante><![CDATA[\n  <?xml version="1.0" encoding="UTF-8"?>\n  <factura><infoTributaria><ruc>1790012345001</ruc><razonSocial>Proveedor BOM</razonSocial><estab>1</estab><ptoEmi>2</ptoEmi><secuencial>123</secuencial><claveAcceso>${'2'.repeat(49)}</claveAcceso></infoTributaria><infoFactura><fechaEmision>02-12-2026</fechaEmision><identificacionComprador>1754376901</identificacionComprador><totalSinImpuestos>0.05</totalSinImpuestos><totalDescuento>0.00</totalDescuento><totalConImpuestos><totalImpuesto><codigo>2</codigo><codigoPorcentaje>4</codigoPorcentaje><baseImponible>0.05</baseImponible><valor>0.01</valor></totalImpuesto></totalConImpuestos><importeTotal>0.06</importeTotal><pagos><pago><formaPago>01</formaPago><total>0.06</total></pago></pagos></infoFactura><detalles><detalle><codigoPrincipal>TINY-1</codigoPrincipal><descripcion>Tornillo</descripcion><cantidad>1</cantidad><precioUnitario>0.05</precioUnitario><descuento>0</descuento><precioTotalSinImpuesto>0.05</precioTotalSinImpuesto><impuestos><impuesto><codigo>2</codigo><codigoPorcentaje>4</codigoPorcentaje><tarifa>15</tarifa><baseImponible>0.05</baseImponible><valor>0.01</valor></impuesto></impuestos></detalle></detalles></factura>]]></comprobante></autorizacion>`;
+
+  const parsed = parsePurchaseInvoiceXml(bomWrapped, [], DOMParser);
+  assert.equal(parsed.documentNumber, '001-002-000000123');
+  assert.equal(parsed.date, '2026-12-02');
+  assert.equal(parsed.items[0].ivaCategory, 15);
+  assert.equal(parsed.iva15, 0.01);
+  assert.equal(parsed.paymentMethod, 'efectivo');
+  assert.equal(matchesCompanyRuc(parsed.receiverRuc, '1754376901001'), true);
+  assert.equal(matchesCompanyRuc('0999999999001', '1754376901001'), false);
+
+  const liqXml = `<liquidacionCompra><infoTributaria><ruc>1790012345001</ruc><razonSocial>Emisor Liq</razonSocial><estab>001</estab><ptoEmi>001</ptoEmi><secuencial>000000010</secuencial><claveAcceso>${'3'.repeat(49)}</claveAcceso></infoTributaria><infoLiquidacionCompra><fechaEmision>02/12/2026</fechaEmision><identificacionProveedor>1754376901001</identificacionProveedor><totalSinImpuestos>50.00</totalSinImpuestos><importeTotal>57.50</importeTotal></infoLiquidacionCompra><detalles><detalle><codigoPrincipal>SERV-1</codigoPrincipal><descripcion>Servicio</descripcion><cantidad>1</cantidad><precioUnitario>50</precioUnitario><descuento>0</descuento><precioTotalSinImpuesto>50</precioTotalSinImpuesto><impuestos><impuesto><codigo>2</codigo><codigoPorcentaje>4</codigoPorcentaje><tarifa>15</tarifa><baseImponible>50</baseImponible><valor>7.50</valor></impuesto></impuestos></detalle></detalles></liquidacionCompra>`;
+  const parsedLiq = parsePurchaseInvoiceXml(liqXml, [], DOMParser);
+  assert.equal(parsedLiq.documentType, 'liquidacion');
+  assert.equal(parsedLiq.total, 57.5);
 });

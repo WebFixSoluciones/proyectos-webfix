@@ -9,7 +9,8 @@ import {
   inferMimeType,
   buildFilePart,
   parseGeminiJsonResponse,
-  normalizeExtractedInvoice
+  normalizeExtractedInvoice,
+  mapGeminiItemsToPurchaseItems
 } from '../utils/geminiHelpers';
 
 export {
@@ -17,7 +18,8 @@ export {
   inferMimeType,
   buildFilePart,
   parseGeminiJsonResponse,
-  normalizeExtractedInvoice
+  normalizeExtractedInvoice,
+  mapGeminiItemsToPurchaseItems
 };
 
 // Obtener la clave API desde localStorage, env o Firestore del tenant
@@ -60,8 +62,55 @@ async function resolveGeminiApiKey() {
   return '';
 }
 
+// Comprimir imágenes pesadas (>1.2MB) en cliente para evitar HTTP 413 en proxy Vercel (límite 4.5MB JSON)
+async function compressImageIfNeeded(file, mimeType) {
+  if (!mimeType.startsWith('image/') || !file.size || file.size <= 1.2 * 1024 * 1024) {
+    return null;
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined' || typeof URL === 'undefined') {
+    return null;
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1800;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const commaIdx = dataUrl.indexOf(',');
+        URL.revokeObjectURL(objectUrl);
+        resolve(commaIdx >= 0 ? { base64Data: dataUrl.slice(commaIdx + 1), mimeType: 'image/jpeg' } : null);
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+}
+
 // Convertir un archivo en base64 legible para Gemini (Parte válida con wrapper inlineData)
-function fileToGenerativePart(file) {
+async function fileToGenerativePart(file) {
+  const mimeType = inferMimeType(file);
+  const compressed = await compressImageIfNeeded(file, mimeType);
+  if (compressed?.base64Data) {
+    return buildFilePart(compressed.base64Data, compressed.mimeType);
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
@@ -72,7 +121,7 @@ function fileToGenerativePart(file) {
         reject(new Error('No se pudo leer el contenido del archivo.'));
         return;
       }
-      resolve(buildFilePart(base64Data, inferMimeType(file)));
+      resolve(buildFilePart(base64Data, mimeType));
     };
     reader.onerror = () => reject(new Error('Error al leer el archivo seleccionado.'));
     reader.readAsDataURL(file);
@@ -132,10 +181,10 @@ async function callGeminiViaProxy({ action, contents, generationConfig, apiKey, 
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    const err = new Error(
-      data?.error ||
-      'La IA global de WebFix no está disponible en este momento.'
-    );
+    const fallbackMessage = response.status === 413
+      ? 'El archivo supera el tamaño máximo permitido (3 MB para PDF). Comprime el PDF, sube una captura o importa el XML del SRI.'
+      : 'La IA global de WebFix no está disponible en este momento.';
+    const err = new Error(data?.error || fallbackMessage);
     err.status = response.status;
     throw err;
   }
@@ -233,34 +282,42 @@ export async function probarConexionGemini(apiKeyOverride = '') {
 // Parseador de XML nativo para evitar llamadas innecesarias a Gemini en archivos XML
 export function parsearXMLComprobante(xmlText) {
   try {
+    const cleanText = String(xmlText || '').replace(/^\uFEFF/, '').trim();
     const parser = new DOMParser();
-    const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
+    let xmlDoc = parser.parseFromString(cleanText, 'text/xml');
+    if (!xmlDoc.getElementsByTagName('infoTributaria').length) {
+      const inner = String(xmlDoc.getElementsByTagName('comprobante')[0]?.textContent || '').replace(/^\uFEFF/, '').trim();
+      if (inner) xmlDoc = parser.parseFromString(inner, 'text/xml');
+    }
 
-    const ruc = xmlDoc.getElementsByTagName('ruc')[0]?.textContent || '';
-    const razonSocial = xmlDoc.getElementsByTagName('razonSocial')[0]?.textContent || '';
-    const correo = xmlDoc.getElementsByTagName('correoElectronico')[0]?.textContent ||
-                   xmlDoc.getElementsByTagName('email')[0]?.textContent || '';
-    const telefono = xmlDoc.getElementsByTagName('telefono')[0]?.textContent || '';
+    const ruc = (xmlDoc.getElementsByTagName('ruc')[0]?.textContent || '').replace(/\D/g, '');
+    const razonSocial = (xmlDoc.getElementsByTagName('razonSocial')[0]?.textContent || '').trim();
+    const claveAcceso = (xmlDoc.getElementsByTagName('claveAcceso')[0]?.textContent || '').replace(/\D/g, '');
+    const correo = (xmlDoc.getElementsByTagName('correoElectronico')[0]?.textContent ||
+                   xmlDoc.getElementsByTagName('email')[0]?.textContent || '').trim();
+    const telefono = (xmlDoc.getElementsByTagName('telefono')[0]?.textContent || '').trim();
 
-    const estab = xmlDoc.getElementsByTagName('estab')[0]?.textContent || '001';
-    const ptoEmi = xmlDoc.getElementsByTagName('ptoEmi')[0]?.textContent || '001';
-    const secuencial = xmlDoc.getElementsByTagName('secuencial')[0]?.textContent || '';
-    const documentNumber = secuencial ? `${estab}-${ptoEmi}-${secuencial}` : '';
+    const estab = (xmlDoc.getElementsByTagName('estab')[0]?.textContent || '001').replace(/\D/g, '').padStart(3, '0');
+    const ptoEmi = (xmlDoc.getElementsByTagName('ptoEmi')[0]?.textContent || '001').replace(/\D/g, '').padStart(3, '0');
+    const secuencialRaw = (xmlDoc.getElementsByTagName('secuencial')[0]?.textContent || '').replace(/\D/g, '');
+    const documentNumber = secuencialRaw ? `${estab}-${ptoEmi}-${secuencialRaw.padStart(9, '0')}` : '';
 
-    const fechaEmisionRaw = xmlDoc.getElementsByTagName('fechaEmision')[0]?.textContent || '';
+    const fechaEmisionRaw = (xmlDoc.getElementsByTagName('fechaEmision')[0]?.textContent || '').trim();
     let date = new Date().toISOString().split('T')[0];
     if (fechaEmisionRaw) {
-      const partes = fechaEmisionRaw.split('/');
-      if (partes.length === 3) {
-        date = `${partes[2]}-${partes[1]}-${partes[0]}`;
+      const partes = fechaEmisionRaw.split(/[/-]/);
+      if (partes.length === 3 && partes[2].length === 4) {
+        date = `${partes[2]}-${partes[1].padStart(2, '0')}-${partes[0].padStart(2, '0')}`;
+      } else if (/^\d{4}-\d{2}-\d{2}$/.test(fechaEmisionRaw)) {
+        date = fechaEmisionRaw;
       }
     }
 
-    const baseImponible = parseFloat(xmlDoc.getElementsByTagName('totalSinImpuestos')[0]?.textContent || '0');
-    const total = parseFloat(xmlDoc.getElementsByTagName('importeTotal')[0]?.textContent || '0');
-    const ivaValor = parseFloat(xmlDoc.getElementsByTagName('valor')[0]?.textContent || (total - baseImponible).toFixed(2));
+    const baseImponible = parseFloat(xmlDoc.getElementsByTagName('totalSinImpuestos')[0]?.textContent || '0') || 0;
+    const total = parseFloat(xmlDoc.getElementsByTagName('importeTotal')[0]?.textContent || '0') || 0;
+    const ivaValor = parseFloat(xmlDoc.getElementsByTagName('valor')[0]?.textContent || Math.max(0, total - baseImponible).toFixed(2)) || 0;
 
-    let category = 'otros';
+    let category = 'compras';
     const razonSocialLower = razonSocial.toLowerCase();
     if (razonSocialLower.includes('movistar') || razonSocialLower.includes('claro') || razonSocialLower.includes('cnt') || razonSocialLower.includes('netlife')) {
       category = 'gastos_administrativos';
@@ -278,6 +335,7 @@ export function parsearXMLComprobante(xmlText) {
         ruc,
         razonSocial,
         documentNumber,
+        claveAcceso: claveAcceso.length === 49 ? claveAcceso : '',
         date,
         baseImponible,
         ivaPorcentaje: 15,
@@ -302,8 +360,12 @@ export async function analizarComprobanteConGemini(file) {
   if (!file) {
     throw new Error('Selecciona un archivo PDF o imagen válido.');
   }
+  const mime = inferMimeType(file);
+  if (mime === 'application/pdf' && file.size && file.size > 3.2 * 1024 * 1024) {
+    throw new Error('El PDF supera los 3.2 MB permitidos. Comprímelo, sube una captura de pantalla o importa el archivo XML oficial del SRI.');
+  }
   if (file.size && file.size > 15 * 1024 * 1024) {
-    throw new Error('El archivo supera el límite de 15 MB. Comprime el PDF o sube una captura.');
+    throw new Error('El archivo supera el límite de 15 MB. Comprime el archivo o sube una captura más ligera.');
   }
 
   const generativePart = await fileToGenerativePart(file);

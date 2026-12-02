@@ -15,8 +15,8 @@ import { productRepository } from '../../modules/inventory/repositories/ProductR
 import { normalizeProduct, tracksStock } from '../../services/productModel';
 import { getEcuadorDateString, consultarAutorizacionSRI, consultarRucSri, validarIdentificacion } from '../../services/sriService';
 import { verifyPurchaseSriXml } from '../../services/purchaseSriVerification';
-import { parsePurchaseInvoiceXml } from '../../services/purchaseXml';
-import { analizarComprobanteConGemini } from '../../services/geminiService';
+import { parsePurchaseInvoiceXml, matchesCompanyRuc } from '../../services/purchaseXml';
+import { analizarComprobanteConGemini, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
 import { sincronizarCompra } from '../../services/integracionFinanzasService';
 import { getCuentas } from '../../services/bancosService';
 import { auth } from '../../firebase';
@@ -31,25 +31,52 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
   const [bankAccounts, setBankAccounts] = useState([]);
 
   // Form data (inicializado desde tx cuando se edita o revisa una compra existente)
-  const [form, setForm] = useState(() => ({
-    type: 'egreso',
-    documentType: 'factura', documentNumber: '', claveAcceso: '',
-    date: getEcuadorDateString(), bodega: 'Bodega Central',
-    baseImponible: 0, ivaValor: 0, descuento: 0, retencionFuente: 0, retencionIva: 0, total: 0,
-    paymentMethod: 'transferencia',
-    cuentaBancariaId: '', fechaVencimiento: '',
-    category: 'compras', description: '', reference: '',
-    ...tx,
-    purchaseType: tx?.purchaseType || tx?.purchaseMethod || purchaseMethod || 'con_inventario',
-    supplierId: tx?.supplierId || tx?.thirdPartyId || '',
-    supplierName: tx?.supplierName || tx?.thirdPartyName || '',
-    supplierRuc: tx?.supplierRuc || tx?.thirdPartyRuc || '',
-    items: Array.isArray(tx?.items) ? tx.items : [],
-    retencionFuente: Number(tx?.retencionFuente || 0),
-    retencionIva: Number(tx?.retencionIva || 0),
-    reference: tx?.reference || tx?.transactionRef || '',
-    paymentStatus: tx?.paymentStatus || 'pendiente'
-  }));
+  const [form, setForm] = useState(() => {
+    const rawItems = Array.isArray(tx?.items) ? tx.items : [];
+    const normalizedItems = rawItems.map(it => {
+      const qty = Math.max(0.01, Number(it?.quantity) || 1);
+      const price = Math.max(0, Number(it?.price) || 0);
+      const discount = Math.max(0, Number(it?.discount) || 0);
+      const rawSub = Number(it?.subtotal ?? it?.total);
+      const subtotal = Number.isFinite(rawSub) && rawSub > 0
+        ? Number(rawSub.toFixed(2))
+        : Number(Math.max(0, qty * price - discount).toFixed(2));
+      return {
+        ...it,
+        productId: it?.productId || '',
+        name: it?.name || it?.descripcion || '',
+        sku: it?.sku || it?.code || '',
+        quantity: qty,
+        price,
+        discount,
+        subtotal,
+        ivaCategory: Number(it?.ivaCategory ?? it?.ivaRate ?? 15)
+      };
+    });
+    return {
+      type: 'egreso',
+      documentType: 'factura', documentNumber: '', claveAcceso: '',
+      date: getEcuadorDateString(), bodega: 'Bodega Central',
+      baseImponible: 0, ivaValor: 0, descuento: 0, retencionFuente: 0, retencionIva: 0, total: 0,
+      paymentMethod: 'transferencia',
+      cuentaBancariaId: '', fechaVencimiento: '',
+      category: 'compras', description: '', reference: '',
+      ...tx,
+      purchaseType: tx?.purchaseType || tx?.purchaseMethod || purchaseMethod || 'con_inventario',
+      supplierId: tx?.supplierId || tx?.thirdPartyId || '',
+      supplierName: tx?.supplierName || tx?.thirdPartyName || '',
+      supplierRuc: String(tx?.supplierRuc || tx?.thirdPartyRuc || '').replace(/\D/g, ''),
+      claveAcceso: String(tx?.claveAcceso || '').replace(/\D/g, ''),
+      items: normalizedItems,
+      baseImponible: Number(tx?.baseImponible) || 0,
+      ivaValor: Number(tx?.ivaValor) || 0,
+      total: Number(tx?.total) || 0,
+      retencionFuente: Number(tx?.retencionFuente || 0),
+      retencionIva: Number(tx?.retencionIva || 0),
+      reference: tx?.reference || tx?.transactionRef || '',
+      paymentStatus: tx?.paymentStatus || 'pendiente'
+    };
+  });
   const maxStep = form.purchaseType === 'sin_inventario' ? 2 : 3;
 
   // Supplier search
@@ -62,7 +89,14 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
   const [productSearch, setProductSearch] = useState('');
   const [showProductResults, setShowProductResults] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
+  const [creatingForItemIdx, setCreatingForItemIdx] = useState(null);
+  const [localCreatedProducts, setLocalCreatedProducts] = useState([]);
   const [newProduct, setNewProduct] = useState({ name: '', sku: '', cost: 0, price: 0, category: '', iva: 15, unit: 'unidad' });
+
+  const allProducts = [
+    ...products,
+    ...localCreatedProducts.filter(lp => !products.some(p => p.id === lp.id))
+  ];
 
   // Cost impact calculation
   const [costImpacts, setCostImpacts] = useState({}); // productId -> { currentCost, newAvg, delta }
@@ -86,8 +120,8 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     return () => { isMounted = false; };
   }, [db]);
 
-  // Recalculate totals with per-product IVA (redondeo exacto a 2 decimales)
-  const recalcTotals = (items) => {
+  // Recalculate totals with per-product IVA (redondeo exacto a 2 decimales, preservando otros impuestos)
+  const recalcTotals = (items, otrosImpuestos = 0) => {
     const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
     let iva5 = 0, iva12 = 0, iva15 = 0;
     const base = r2(items.reduce((s, i) => {
@@ -99,7 +133,8 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
       return s + subtotal;
     }, 0));
     const ivaValor = r2(iva5 + iva12 + iva15);
-    return { baseImponible: base, ivaValor, iva5, iva12, iva15, otrosImpuestos: 0, total: r2(base + ivaValor) };
+    const otros = r2(Number(otrosImpuestos) || 0);
+    return { baseImponible: base, ivaValor, iva5, iva12, iva15, otrosImpuestos: otros, total: r2(base + ivaValor + otros) };
   };
 
   // Calculate cost impact for a product (leer inventory_products con respaldo finances_products)
@@ -134,16 +169,24 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     calcCostImpact(prod.id, item.price, 1);
   };
 
-  // Update item field
+  // Update item field (vincular productId NO recalcula ni altera los totales fiscales del XML/PDF)
   const handleItemChange = (idx, field, value) => {
     const items = [...form.items];
     items[idx] = { ...items[idx], [field]: value };
+    if (field === 'productId') {
+      items[idx].unmatched = !value;
+      setForm(prev => ({ ...prev, items }));
+      if (value) {
+        calcCostImpact(value, Number(items[idx].price), Number(items[idx].quantity));
+      }
+      return;
+    }
     if (field === 'quantity' || field === 'price' || field === 'discount') {
       const qty = Number(items[idx].quantity) || 0;
       const price = Number(items[idx].price) || 0;
-      items[idx].subtotal = (qty * price) - Number(items[idx].discount || 0);
+      items[idx].subtotal = Math.round(((qty * price) - Number(items[idx].discount || 0)) * 100) / 100;
     }
-    setForm(prev => ({ ...prev, items, ...recalcTotals(items) }));
+    setForm(prev => ({ ...prev, items, ...recalcTotals(items, prev.otrosImpuestos) }));
     if (field === 'price' || field === 'quantity') {
       calcCostImpact(items[idx].productId, Number(items[idx].price), Number(items[idx].quantity));
     }
@@ -152,28 +195,78 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
   // Remove item
   const handleRemoveItem = (idx) => {
     const items = form.items.filter((_, i) => i !== idx);
-    setForm(prev => ({ ...prev, items, ...recalcTotals(items) }));
+    setForm(prev => ({ ...prev, items, ...recalcTotals(items, prev.otrosImpuestos) }));
   };
 
-  // Create new product on the fly
+  // Open inline product creation prefilled from an unmatched PDF/XML item
+  const openCreateProductForItem = (idx) => {
+    const item = form.items[idx];
+    if (!item) return;
+    const cost = Number(item.price) || 0;
+    setNewProduct({
+      name: item.name || '',
+      sku: item.sku || '',
+      cost,
+      price: cost > 0 ? Number((cost * 1.25).toFixed(2)) : 0,
+      category: 'general',
+      iva: Number(item.ivaCategory ?? 15),
+      unit: 'unidad'
+    });
+    setCreatingForItemIdx(idx);
+    setShowCreateProduct(true);
+  };
+
+  // Create new product on the fly (y vincular a la línea si vino desde un ítem del PDF/XML)
   const handleCreateProduct = async () => {
-    if (!newProduct.name) { showToast?.('Ingresa al menos el nombre del producto', 'warning'); return; }
+    const cleanName = String(newProduct.name || '').trim();
+    if (!cleanName) { showToast?.('Ingresa al menos el nombre del producto', 'warning'); return; }
     const prodId = `prod_${Date.now()}`;
+    const rawSku = String(newProduct.sku || '').trim().toUpperCase();
+    const skuCollision = rawSku && allProducts.some(p => String(p.sku || '').trim().toUpperCase() === rawSku);
+    const finalSku = (!rawSku || skuCollision) ? `SKU-${Date.now().toString().slice(-6)}` : rawSku;
+    const costNum = Math.max(0, Number(newProduct.cost) || 0);
+    const salePriceNum = Math.max(0, Number(newProduct.price) || costNum);
     const prod = {
-      id: prodId, name: newProduct.name, sku: newProduct.sku || prodId, type: 'PRODUCT',
-      cost: Number(newProduct.cost) || 0, price: Number(newProduct.price) || 0,
-      baseCost: Number(newProduct.cost) || 0, stock: 0,
-      category: newProduct.category || 'general', ivaPorcentaje: Number(newProduct.iva) || 15,
+      id: prodId, name: cleanName, sku: finalSku, type: 'PRODUCT',
+      cost: costNum, price: salePriceNum,
+      baseCost: costNum, stock: 0,
+      category: newProduct.category || 'general', ivaPorcentaje: Number(newProduct.iva ?? 15),
       unit: newProduct.unit || 'unidad', createdAt: new Date().toISOString()
     };
     try {
-      const saved = await productRepository.create({ id: prodId, type: 'STANDARD', name: prod.name, sku: prod.sku, salePrice: prod.price, baseCost: prod.baseCost, taxRate: Number(newProduct.iva ?? 15) });
-      Object.assign(prod, normalizeProduct(saved));
-      showToast?.('Producto creado y agregado a la compra', 'success');
-      handleAddProduct(prod);
+      const saved = await productRepository.create({
+        id: prodId,
+        type: 'STANDARD',
+        inventoryType: 'PHYSICAL',
+        name: prod.name,
+        sku: prod.sku,
+        salePrice: salePriceNum,
+        baseCost: costNum,
+        taxRate: Number(newProduct.iva ?? 15)
+      });
+      const normalized = { ...prod, ...normalizeProduct(saved), id: saved.id || prodId };
+      setLocalCreatedProducts(prev => [...prev, normalized]);
+      if (creatingForItemIdx !== null && form.items[creatingForItemIdx]) {
+        const items = [...form.items];
+        items[creatingForItemIdx] = {
+          ...items[creatingForItemIdx],
+          productId: normalized.id,
+          sku: normalized.sku,
+          unmatched: false
+        };
+        setForm(prev => ({ ...prev, items }));
+        calcCostImpact(normalized.id, Number(items[creatingForItemIdx].price), Number(items[creatingForItemIdx].quantity));
+        showToast?.(`Producto "${normalized.name}" creado y vinculado a la línea.`, 'success');
+      } else {
+        handleAddProduct(normalized);
+        showToast?.('Producto creado y agregado a la compra', 'success');
+      }
       setShowCreateProduct(false);
+      setCreatingForItemIdx(null);
       setNewProduct({ name: '', sku: '', cost: 0, price: 0, category: '', iva: 15, unit: 'unidad' });
-    } catch { showToast?.('Error al crear producto', 'error'); }
+    } catch (err) {
+      showToast?.(err?.message || 'Error al crear producto', 'error');
+    }
   };
 
   // Quick add supplier
@@ -198,8 +291,8 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     if (!file) return;
     setImportBusy('xml');
     try {
-      const parsed = parsePurchaseInvoiceXml(await file.text(), products);
-      const existing = thirdParties.find(t => String(t.ruc || '').trim() === String(parsed.supplierRuc || '').trim() && t.type !== 'cliente');
+      const parsed = parsePurchaseInvoiceXml(await file.text(), allProducts);
+      const existing = thirdParties.find(t => String(t.ruc || '').replace(/\D/g, '') === String(parsed.supplierRuc || '').replace(/\D/g, '') && t.type !== 'cliente');
       const autoDesc = (parsed.items || []).map(i => i.name).filter(Boolean).slice(0, 3).join(', ');
       setForm(prev => ({
         ...prev,
@@ -207,7 +300,13 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
         supplierId: existing?.id || prev.supplierId || '',
         description: prev.description || autoDesc || `Compra ${parsed.documentNumber || ''}`.trim(),
       }));
-      showToast?.('XML cargado. Revisa los productos y el pago.', 'success');
+      const unmatchedCount = (parsed.items || []).filter(i => !i.productId).length;
+      showToast?.(
+        unmatchedCount > 0 && form.purchaseType === 'con_inventario'
+          ? `XML cargado (${parsed.items.length} ítems). Vincula o crea ${unmatchedCount} producto(s) en el Paso 2.`
+          : 'XML cargado correctamente. Revisa proveedor, montos y pago.',
+        'success'
+      );
     } catch (error) { showToast?.(error.message || 'Error al procesar XML.', 'error'); }
     finally { setImportBusy(''); }
     e.target.value = '';
@@ -221,29 +320,11 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     try {
       const extracted = await analizarComprobanteConGemini(file);
       if (!extracted) throw new Error('No se pudieron extraer datos del archivo.');
-      const cleanRuc = String(extracted.ruc || '').replace(/\s+/g, '').trim();
+      const cleanRuc = String(extracted.ruc || '').replace(/\D/g, '');
       const existing = cleanRuc
-        ? thirdParties.find(t => String(t.ruc || '').trim() === cleanRuc && t.type !== 'cliente')
+        ? thirdParties.find(t => String(t.ruc || '').replace(/\D/g, '') === cleanRuc && t.type !== 'cliente')
         : null;
-      const mappedItems = Array.isArray(extracted.items) && extracted.items.length > 0
-        ? extracted.items.map(it => {
-            const matched = products.find(p =>
-              (it.code && String(p.sku || '').toLowerCase() === String(it.code).toLowerCase()) ||
-              (it.name && String(p.name || '').toLowerCase() === String(it.name).toLowerCase())
-            );
-            return {
-              productId: matched?.id || '',
-              name: matched?.name || it.name,
-              sku: matched?.sku || it.code || '',
-              quantity: Number(it.quantity) || 1,
-              price: Number(it.price) || 0,
-              discount: 0,
-              ivaCategory: [0, 5, 12, 15].includes(Number(it.ivaRate)) ? Number(it.ivaRate) : 15,
-              total: Number(it.total) || Number(((Number(it.quantity) || 1) * (Number(it.price) || 0)).toFixed(2)),
-              unmatched: !matched
-            };
-          })
-        : null;
+      const mappedItems = mapGeminiItemsToPurchaseItems(extracted.items, allProducts);
 
       setForm(prev => ({
         ...prev,
@@ -259,11 +340,15 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
         category: extracted.category || prev.category,
         description: extracted.description || extracted.concepto || prev.description,
         paymentMethod: extracted.paymentMethod || prev.paymentMethod,
-        ...(mappedItems ? { items: mappedItems } : {})
+        xmlContent: '',
+        ...(mappedItems.length > 0 ? { items: mappedItems } : {})
       }));
+      const unmatchedCount = mappedItems.filter(i => !i.productId).length;
       showToast?.(
-        mappedItems
-          ? `PDF analizado con IA (${mappedItems.length} ítems detectados). Revisa proveedor y montos.`
+        mappedItems.length > 0
+          ? (unmatchedCount > 0 && form.purchaseType === 'con_inventario'
+              ? `PDF analizado con IA (${mappedItems.length} ítems). Vincula o crea ${unmatchedCount} producto(s) en el Paso 2.`
+              : `PDF analizado con IA (${mappedItems.length} ítems detectados). Revisa proveedor y montos.`)
           : 'Archivo analizado con IA. Verifica proveedor y montos.',
         'success'
       );
@@ -285,8 +370,8 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
       if (sriResult?.status !== 'autorizado' || !sriResult.signedXml) {
         throw new Error(sriResult?.message || 'El comprobante aún no figura autorizado en el SRI.');
       }
-      const parsed = parsePurchaseInvoiceXml(sriResult.signedXml, products);
-      const existing = thirdParties.find(t => String(t.ruc || '').trim() === String(parsed.supplierRuc || '').trim() && t.type !== 'cliente');
+      const parsed = parsePurchaseInvoiceXml(sriResult.signedXml, allProducts);
+      const existing = thirdParties.find(t => String(t.ruc || '').replace(/\D/g, '') === String(parsed.supplierRuc || '').replace(/\D/g, '') && t.type !== 'cliente');
       const autoDesc = (parsed.items || []).map(i => i.name).filter(Boolean).slice(0, 3).join(', ');
       setForm(prev => ({
         ...prev,
@@ -337,47 +422,98 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     }
   };
 
+  const resolveCompanyRuc = async () => {
+    try {
+      const configSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_settings', 'config'));
+      const rucFromConfig = String(configSnap.data()?.ruc || '').replace(/\D/g, '');
+      if (rucFromConfig) return rucFromConfig;
+      const metaSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'info'));
+      const rucFromMeta = String(metaSnap.data()?.companyProfile?.ruc || metaSnap.data()?.ruc || '').replace(/\D/g, '');
+      return rucFromMeta;
+    } catch {
+      return '';
+    }
+  };
+
   // Save
   const stableId = useRef(tx?.id || crypto.randomUUID());
   const persistedId = useRef(tx?.id || null);
   const saveLock = useRef(false);
   const handleSave = async () => {
     if (saveLock.current) return;
-    if (!Number.isFinite(Number(form.total)) || Number(form.total) <= 0 || form.items.some(item => Number(item.quantity) <= 0 || Number(item.price) < 0)) { showToast?.('Revisa los importes y cantidades de la compra.', 'error'); return; }
-    if (!form.supplierName || !form.supplierRuc) { showToast?.('Completa el proveedor y su RUC.', 'warning'); return; }
-    if ((form.documentType === 'factura' && String(form.supplierRuc).length !== 13) || !validarIdentificacion(form.supplierRuc, form.documentType === 'factura' ? 'ruc' : '')) { showToast?.('Revisa la identificación del proveedor.', 'warning'); return; }
-    if (form.purchaseType === 'con_inventario' && (!form.items.length || form.items.some(item => !item.productId))) { showToast?.('Asigna un producto de inventario a cada línea.', 'warning'); return; }
-    if (!String(form.documentNumber || '').trim()) { showToast?.('Ingresa el número del comprobante.', 'warning'); return; }
-    if (form.claveAcceso && !/^\d{49}$/.test(form.claveAcceso)) { showToast?.('La clave SRI debe tener 49 dígitos.', 'error'); return; }
+    const cleanSupplierRuc = String(form.supplierRuc || '').replace(/\D/g, '');
+    const cleanClaveAcceso = String(form.claveAcceso || '').replace(/\D/g, '');
+    const cleanDocNumber = String(form.documentNumber || '').trim();
+
+    if (!String(form.supplierName || '').trim() || !cleanSupplierRuc) {
+      setStep(1);
+      showToast?.('Completa la razón social y el RUC/Cédula del proveedor.', 'warning');
+      return;
+    }
+    if ((form.documentType === 'factura' && cleanSupplierRuc.length !== 13) || !validarIdentificacion(cleanSupplierRuc, form.documentType === 'factura' ? 'ruc' : '')) {
+      setStep(1);
+      showToast?.('Revisa el RUC/Cédula del proveedor (una factura SRI requiere RUC válido de 13 dígitos).', 'warning');
+      return;
+    }
+    if (!cleanDocNumber) {
+      setStep(1);
+      showToast?.('Ingresa el número del comprobante (ej. 001-001-000000123).', 'warning');
+      return;
+    }
+    if (cleanClaveAcceso && !/^\d{49}$/.test(cleanClaveAcceso)) {
+      setStep(1);
+      showToast?.('La clave de acceso SRI debe tener exactamente 49 dígitos (o déjala vacía).', 'error');
+      return;
+    }
+    if (form.purchaseType === 'con_inventario') {
+      if (!form.items.length) {
+        setStep(2);
+        showToast?.('Agrega al menos un producto a la compra con inventario.', 'warning');
+        return;
+      }
+      const missingItem = form.items.find(item => !item.productId);
+      if (missingItem) {
+        setStep(2);
+        showToast?.(`Asigna o crea un producto de inventario para "${missingItem.name || 'una línea'}".`, 'warning');
+        return;
+      }
+    }
+    if (!Number.isFinite(Number(form.total)) || Number(form.total) <= 0 || form.items.some(item => Number(item.quantity) <= 0 || Number(item.price) < 0)) {
+      showToast?.('Revisa los importes y cantidades de la compra (el total debe ser mayor a $0.00).', 'error');
+      return;
+    }
     if (form.paymentMethod === 'transferencia' && form.paymentStatus === 'pagado' && !form.cuentaBancariaId) {
       showToast?.('Selecciona la cuenta bancaria de salida para el pago por transferencia.', 'warning');
       return;
     }
     saveLock.current = true;
     setSaving(true);
-    const docId = persistedId.current || (form.documentNumber
-      ? `compra_${encodeURIComponent(form.claveAcceso || `${form.supplierRuc}:${form.documentNumber}`)}`
+    const docId = persistedId.current || (cleanDocNumber
+      ? `compra_${encodeURIComponent(cleanClaveAcceso || `${cleanSupplierRuc}:${cleanDocNumber}`)}`
       : stableId.current);
     const operator = { uid: auth.currentUser?.uid || '', email: auth.currentUser?.email || '' };
-    let sriStatus = form.claveAcceso ? 'pendiente_verificacion' : 'sin_clave';
+    let sriStatus = cleanClaveAcceso ? 'pendiente_verificacion' : 'sin_clave';
+    const resolvedCategory = form.category || 'compras';
     
     const payload = {
-      id: docId, type: 'egreso', category: 'compras',
-      documentType: form.documentType, documentNumber: form.documentNumber || `COMPRA-${Date.now()}`,
-      claveAcceso: form.claveAcceso, date: form.date,
-      thirdPartyId: form.supplierId, thirdPartyName: form.supplierName, thirdPartyRuc: form.supplierRuc,
-        baseImponible: form.baseImponible, ivaPorcentaje: 15, ivaValor: form.ivaValor,
-        otrosImpuestos: form.otrosImpuestos || 0, total: form.total,
-        iva5: form.iva5 || 0, iva12: form.iva12 || 0, iva15: form.iva15 || 0,
-        retencionFuente: Number(form.retencionFuente) || 0,
-        retencionIva: Number(form.retencionIva) || 0,
-      descuento: form.descuento, paymentMethod: form.paymentMethod, paymentStatus: form.paymentMethod === 'credito' ? 'pendiente' : form.paymentStatus,
+      id: docId, type: 'egreso', category: resolvedCategory,
+      documentType: form.documentType, documentNumber: cleanDocNumber || `COMPRA-${Date.now()}`,
+      claveAcceso: cleanClaveAcceso, date: form.date,
+      thirdPartyId: form.supplierId, thirdPartyName: String(form.supplierName || '').trim(), thirdPartyRuc: cleanSupplierRuc,
+      baseImponible: Number(form.baseImponible) || 0, ivaPorcentaje: 15, ivaValor: Number(form.ivaValor) || 0,
+      otrosImpuestos: Number(form.otrosImpuestos) || 0, total: Number(form.total) || 0,
+      iva5: Number(form.iva5) || 0, iva12: Number(form.iva12) || 0, iva15: Number(form.iva15) || 0,
+      retencionFuente: Number(form.retencionFuente) || 0,
+      retencionIva: Number(form.retencionIva) || 0,
+      descuento: Number(form.descuento) || 0, paymentMethod: form.paymentMethod, paymentStatus: form.paymentMethod === 'credito' ? 'pendiente' : form.paymentStatus,
       cuentaBancariaId: form.cuentaBancariaId || '',
       fechaVencimiento: form.fechaVencimiento || null,
       sriStatus,
       description: form.description, reference: form.reference,
       items: form.items, bodega: form.bodega, purchaseType: form.purchaseType,
       xmlContent: form.xmlContent || '',
+      xmlUrl: form.xmlUrl || '',
+      pdfUrl: form.pdfUrl || '',
       financialSyncStatus: 'pending', inventarioRegistrado: !!tx?.inventarioRegistrado
     };
 
@@ -385,43 +521,57 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
       if (form.purchaseType === 'con_inventario') {
         for (const productId of new Set(form.items.map(item => item.productId))) {
           const productSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'inventory_products', productId));
-          if (!productSnap.exists() || !tracksStock(productSnap.data())) throw new Error('Una línea no corresponde a un producto físico activo.');
+          if (!productSnap.exists() || !tracksStock(productSnap.data())) throw new Error('Una línea no corresponde a un producto físico activo en inventario.');
         }
       }
+      const companyRuc = (form.xmlContent || (cleanClaveAcceso && form.documentType === 'factura'))
+        ? await resolveCompanyRuc()
+        : '';
+
       if (form.xmlContent) {
-        const configSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_settings', 'config'));
-        const companyRuc = String(configSnap.data()?.ruc || '').trim();
-        const parsed = parsePurchaseInvoiceXml(form.xmlContent, products);
-        const linesMatch = parsed.items.length === form.items.length && parsed.items.every((line, index) => {
-          const current = form.items[index];
-          return Math.abs(line.quantity - Number(current.quantity)) < 0.000001 &&
-            Math.abs(line.price - Number(current.price)) < 0.000001 &&
-            Math.abs(line.discount - Number(current.discount || 0)) < 0.01;
-        });
-        if (!companyRuc || parsed.receiverRuc !== companyRuc || parsed.supplierRuc !== String(form.supplierRuc).trim() || parsed.documentNumber !== form.documentNumber || parsed.claveAcceso !== form.claveAcceso || Math.abs(parsed.total - Number(form.total)) > 0.01 || !linesMatch) {
-          throw new Error('El XML no coincide con la empresa o los datos de la compra.');
+        if (!companyRuc) {
+          throw new Error('Configura el RUC de tu empresa en Ajustes → Perfil de Empresa para validar comprobantes XML.');
+        }
+        const parsed = parsePurchaseInvoiceXml(form.xmlContent, allProducts);
+        if (parsed.receiverRuc && !matchesCompanyRuc(parsed.receiverRuc, companyRuc)) {
+          throw new Error(`Este XML fue emitido al RUC/CI ${parsed.receiverRuc}, pero tu empresa tiene configurado el RUC ${companyRuc}.`);
+        }
+        if (parsed.supplierRuc !== cleanSupplierRuc || parsed.documentNumber !== cleanDocNumber || (parsed.claveAcceso && cleanClaveAcceso && parsed.claveAcceso !== cleanClaveAcceso)) {
+          throw new Error('Los datos fiscales (RUC proveedor, Nro. documento o clave SRI) ya no coinciden con el XML adjunto.');
+        }
+        if (Math.abs(parsed.total - Number(form.total)) > 0.02) {
+          throw new Error(`El total ingresado ($${Number(form.total).toFixed(2)}) no coincide con el total del XML ($${parsed.total.toFixed(2)}).`);
+        }
+        if (form.purchaseType === 'con_inventario') {
+          const linesMatch = parsed.items.length === form.items.length && parsed.items.every((line, index) => {
+            const current = form.items[index];
+            return Math.abs(line.quantity - Number(current.quantity)) < 0.01 &&
+              Math.abs(line.price - Number(current.price)) < 0.01 &&
+              Math.abs(line.discount - Number(current.discount || 0)) < 0.02;
+          });
+          if (!linesMatch) {
+            throw new Error('Las cantidades o precios de los productos fueron modificados y ya no coinciden con el XML.');
+          }
         }
       }
-      if (form.claveAcceso || form.documentNumber) {
+      if (cleanClaveAcceso || cleanDocNumber) {
         const txCollection = collection(db, 'artifacts', appId, 'public', 'data', 'finances_transactions');
-        const matches = await getDocs(query(txCollection, where(form.claveAcceso ? 'claveAcceso' : 'documentNumber', '==', form.claveAcceso || form.documentNumber)));
+        const matches = await getDocs(query(txCollection, where(cleanClaveAcceso ? 'claveAcceso' : 'documentNumber', '==', cleanClaveAcceso || cleanDocNumber)));
         if (matches.docs.some(row => row.id !== docId && row.data().type === 'egreso' &&
-          (form.claveAcceso || String(row.data().thirdPartyRuc || '') === String(form.supplierRuc)))) {
-          throw new Error('Esta factura del proveedor ya está registrada.');
+          (cleanClaveAcceso || String(row.data().thirdPartyRuc || '').replace(/\D/g, '') === cleanSupplierRuc))) {
+          throw new Error('Esta factura del proveedor ya está registrada en el historial.');
         }
       }
-      if (form.claveAcceso && form.documentType === 'factura') {
+      if (cleanClaveAcceso && form.documentType === 'factura') {
         try {
-          const sriResult = await consultarAutorizacionSRI(form.claveAcceso, form.claveAcceso[23]);
+          const sriResult = await consultarAutorizacionSRI(cleanClaveAcceso, cleanClaveAcceso[23]);
           if (sriResult.status === 'autorizado') {
-            const configSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_settings', 'config'));
-            const companyRuc = String(configSnap.data()?.ruc || '').trim();
             if (companyRuc) {
               verifyPurchaseSriXml(sriResult.signedXml, {
-                claveAcceso: form.claveAcceso,
+                claveAcceso: cleanClaveAcceso,
                 companyRuc,
-                supplierRuc: String(form.supplierRuc || '').trim(),
-                documentNumber: form.documentNumber,
+                supplierRuc: cleanSupplierRuc,
+                documentNumber: cleanDocNumber,
                 total: form.total
               });
               sriStatus = 'autorizado';
@@ -489,11 +639,11 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
           paymentMethod: form.paymentMethod || 'transferencia',
           paymentStatus: form.paymentMethod === 'credito' ? 'pendiente' : (form.paymentStatus || 'pagado'),
           sriStatus,
-          category: 'compras',
+          category: resolvedCategory,
           descripcion: form.description || '',
           notas: form.notas || '',
-          xmlUrl: '',
-          pdfUrl: '',
+          xmlUrl: form.xmlUrl || '',
+          pdfUrl: form.pdfUrl || '',
           creadoPor: operator.uid,
         };
         await sincronizarCompra(compraData, db, operator);
@@ -519,7 +669,7 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     t.type !== 'cliente' && (supplierSearch ? (t.name?.toLowerCase().includes(supplierSearch.toLowerCase()) || t.ruc?.includes(supplierSearch)) : true)
   ).slice(0, 6);
 
-  const filteredProducts = products.filter(p =>
+  const filteredProducts = allProducts.filter(p =>
     tracksStock(p) && (!productSearch || p.name?.toLowerCase().includes(productSearch.toLowerCase()) || p.sku?.toLowerCase().includes(productSearch.toLowerCase()))
   ).slice(0, 8);
 
@@ -808,7 +958,7 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                   </UiBox>
                 )}
               </UiBox>
-              <UiButton type="button" onClick={() => setShowCreateProduct(true)} {...{"size":"2","className":"flex items-center gap-1"}}>
+              <UiButton type="button" onClick={() => { setCreatingForItemIdx(null); setShowCreateProduct(true); }} {...{"size":"2","className":"flex items-center gap-1"}}>
                 <Plus size={12} /> El producto no existe? Crear nuevo
               </UiButton>
 
@@ -817,15 +967,17 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                 <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--gray-2)"},"className":"p-3 space-y-2"}}>
                   <UiBox {...{"className":"grid grid-cols-2 gap-2"}}>
                     <UiInput value={newProduct.name} onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))} placeholder="Nombre *" {...{"size":"2","color":"gray","className":"w-full"}} />
-                    <UiInput value={newProduct.sku} onChange={e => setNewProduct(p => ({ ...p, sku: e.target.value }))} placeholder="SKU" {...{"size":"2","color":"gray","className":"w-full"}} />
+                    <UiInput value={newProduct.sku} onChange={e => setNewProduct(p => ({ ...p, sku: e.target.value }))} placeholder="SKU (opcional)" {...{"size":"2","color":"gray","className":"w-full"}} />
                     <UiInput type="number" step="0.01" value={newProduct.cost || ''} onChange={e => setNewProduct(p => ({ ...p, cost: e.target.value }))} placeholder="Costo $" {...{"size":"2","color":"gray","className":"w-full"}} />
                     <UiInput type="number" step="0.01" value={newProduct.price || ''} onChange={e => setNewProduct(p => ({ ...p, price: e.target.value }))} placeholder="PVP $" {...{"size":"2","color":"gray","className":"w-full"}} />
                     <UiInput value={newProduct.category} onChange={e => setNewProduct(p => ({ ...p, category: e.target.value }))} placeholder="Categoria" {...{"size":"2","color":"gray","className":"w-full"}} />
                     <UiInput value={newProduct.unit} onChange={e => setNewProduct(p => ({ ...p, unit: e.target.value }))} placeholder="Unidad" {...{"size":"2","color":"gray","className":"w-full"}} />
                   </UiBox>
                   <UiBox {...{"className":"flex gap-2"}}>
-                    <UiButton type="button" onClick={() => setShowCreateProduct(false)} {...{"variant":"surface","color":"blue","size":"2","className":"flex-1"}}>Cancelar</UiButton>
-                    <UiButton type="button" onClick={handleCreateProduct} {...{"variant":"solid","color":"blue","size":"2","className":"flex-1"}}>Crear y Agregar</UiButton>
+                    <UiButton type="button" onClick={() => { setShowCreateProduct(false); setCreatingForItemIdx(null); }} {...{"variant":"surface","color":"blue","size":"2","className":"flex-1"}}>Cancelar</UiButton>
+                    <UiButton type="button" onClick={handleCreateProduct} {...{"variant":"solid","color":"blue","size":"2","className":"flex-1"}}>
+                      {creatingForItemIdx !== null ? 'Crear y Vincular Línea' : 'Crear y Agregar'}
+                    </UiButton>
                   </UiBox>
                 </UiBox>
               )}
@@ -849,13 +1001,25 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                         <UiTableRow key={idx} {...{}}>
                           <UiTableCell {...{"className":"px-3 py-1.5"}}>
                             <UiBox {...{"style":{"color":"var(--gray-12)"}}}>{item.name}</UiBox>
-                            {item.sku && <UiBox {...{"style":{"color":"var(--gray-12)"}}}>{item.sku}</UiBox>}
+                            {item.sku && <UiBox {...{"style":{"color":"var(--gray-11)"}}} className="text-[11px] font-mono">{item.sku}</UiBox>}
                             {form.purchaseType === 'con_inventario' && (
-                              <UiSelect value={item.productId || ''} onChange={e => handleItemChange(idx, 'productId', e.target.value)}
-                                aria-label={`Producto de inventario para ${item.name}`} {...{"size":"2","color":"gray","className":"w-full mt-1"}}>
-                                <option value="">Asignar producto de inventario</option>
-                                {products.filter(tracksStock).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku || p.id}</option>)}
-                              </UiSelect>
+                              <div className="flex items-center gap-1.5 mt-1">
+                                <UiSelect value={item.productId || ''} onChange={e => handleItemChange(idx, 'productId', e.target.value)}
+                                  aria-label={`Producto de inventario para ${item.name}`} {...{"size":"2","color":"gray","className":"flex-1 min-w-0"}}>
+                                  <option value="">Asignar producto de inventario</option>
+                                  {allProducts.filter(tracksStock).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku || p.id}</option>)}
+                                </UiSelect>
+                                {!item.productId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCreateProductForItem(idx)}
+                                    title="Crear este producto en inventario y vincularlo"
+                                    className="px-2 py-1 rounded-lg border border-[#b3f4cb] bg-[#e8fedf] hover:bg-[#d1fae5] text-[#004227] text-[11px] font-bold shrink-0 cursor-pointer"
+                                  >
+                                    + Crear
+                                  </button>
+                                )}
+                              </div>
                             )}
                             {costImpacts[item.productId] && !costImpacts[item.productId].isNew && (
                               <UiBox {...mergeThemeProps({"className":"mt-0.5"}, {}, (costImpacts[item.productId].delta > 0 ? {"style":{"color":"var(--gray-11)"}} : {"style":{"color":"var(--gray-11)"}}))}>

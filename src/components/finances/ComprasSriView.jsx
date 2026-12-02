@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { doc, setDoc, getDoc, getDocs, collection, deleteDoc } from '../../services/financeStore.js';
 import { getEcuadorDateString, consultarAutorizacionSRI } from '../../services/sriService';
-import { parsePurchaseInvoiceXml } from '../../services/purchaseXml';
+import { parsePurchaseInvoiceXml, cleanXmlSource, matchesCompanyRuc } from '../../services/purchaseXml';
 import { verifyPurchaseSriXml } from '../../services/purchaseSriVerification';
 import { tracksStock } from '../../services/productModel';
 import { Badge } from '../ui/badge';
@@ -62,22 +62,37 @@ export default function ComprasSriView({ transactions = [], showToast, db, appId
         let currentRuc = '';
         if (snap.exists()) {
           const configData = snap.data();
-          currentRuc = configData.ruc || '';
-          setCompanyRuc(currentRuc);
+          currentRuc = String(configData.ruc || '').replace(/\D/g, '');
           setCompanyName(configData.razonSocial || configData.nombreComercial || '');
         }
+        if (!currentRuc) {
+          const metaSnap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'meta', 'info'));
+          const cp = metaSnap.data()?.companyProfile || {};
+          currentRuc = String(cp.ruc || metaSnap.data()?.ruc || '').replace(/\D/g, '');
+          if (cp.razonSocial || cp.nombreComercial) {
+            setCompanyName(cp.razonSocial || cp.nombreComercial);
+          }
+        }
+        setCompanyRuc(currentRuc);
         const sriColRef = collection(db, 'artifacts', appId, 'public', 'data', 'finances_sri_compras');
         const sriSnap = await getDocs(sriColRef);
         const list = [];
         sriSnap.forEach(docSnap => {
           const data = docSnap.data();
-          if (currentRuc && data.receiverRuc === currentRuc) list.push(data);
+          if (currentRuc && matchesCompanyRuc(data.receiverRuc, currentRuc)) list.push(data);
         });
         list.sort((a, b) => b.date.localeCompare(a.date));
         setSriBills(list);
 
-        const pSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'finances_products'));
-        const plist = []; pSnap.forEach(d => plist.push({ id: d.id, ...d.data() })); setProducts(plist);
+        const invSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'inventory_products'));
+        const plist = [];
+        if (!invSnap.empty) {
+          invSnap.forEach(d => plist.push({ id: d.id, ...d.data() }));
+        } else {
+          const pSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'finances_products'));
+          pSnap.forEach(d => plist.push({ id: d.id, ...d.data() }));
+        }
+        setProducts(plist);
 
         const tSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'finances_third_parties'));
         const tlist = []; tSnap.forEach(d => tlist.push({ id: d.id, ...d.data() })); setThirdParties(tlist);
@@ -141,43 +156,51 @@ export default function ComprasSriView({ transactions = [], showToast, db, appId
   // Upload XML comprobante to SRI buzon
   const handleXmlUpload = async (e) => {
     const file = e.target.files?.[0];
-    if (!file || !companyRuc) return;
+    if (!file) return;
+    if (!companyRuc) {
+      showToast?.('Configura primero el RUC de tu empresa en Ajustes → Perfil de Empresa.', 'warning');
+      e.target.value = '';
+      return;
+    }
     setLoading(true);
     try {
-      const text = await file.text();
+      const text = cleanXmlSource(await file.text());
       const parser = new DOMParser();
       let xmlDoc = parser.parseFromString(text, "text/xml");
       // Soportar XML oficial descargado del SRI (<autorizacion><comprobante><![CDATA[...]]></comprobante></autorizacion>)
       if (!xmlDoc.getElementsByTagName('infoTributaria').length) {
-        const inner = xmlDoc.getElementsByTagName('comprobante')?.[0]?.textContent?.trim();
+        const inner = cleanXmlSource(xmlDoc.getElementsByTagName('comprobante')?.[0]?.textContent || '');
         if (inner) xmlDoc = parser.parseFromString(inner, 'text/xml');
       }
       
       const infoTrib = xmlDoc.getElementsByTagName("infoTributaria")?.[0];
-      if (!infoTrib) { showToast?.('XML invalido: falta infoTributaria', 'error'); setLoading(false); return; }
+      if (!infoTrib) { showToast?.('XML inválido: falta el bloque infoTributaria.', 'error'); setLoading(false); return; }
 
-      const claveAcceso = (infoTrib.getElementsByTagName("claveAcceso")?.[0]?.textContent || '').replace(/\s+/g, '');
-      const ruc = (infoTrib.getElementsByTagName("ruc")?.[0]?.textContent || '').replace(/\s+/g, '');
-      const razonSocial = infoTrib.getElementsByTagName("razonSocial")?.[0]?.textContent || '';
-      const estab = infoTrib.getElementsByTagName("estab")?.[0]?.textContent || '';
-      const ptoEmi = infoTrib.getElementsByTagName("ptoEmi")?.[0]?.textContent || '';
-      const secuencial = infoTrib.getElementsByTagName("secuencial")?.[0]?.textContent || '';
+      const claveAcceso = (infoTrib.getElementsByTagName("claveAcceso")?.[0]?.textContent || '').replace(/\D/g, '');
+      const ruc = (infoTrib.getElementsByTagName("ruc")?.[0]?.textContent || '').replace(/\D/g, '');
+      const razonSocial = infoTrib.getElementsByTagName("razonSocial")?.[0]?.textContent?.trim() || '';
+      const estab = (infoTrib.getElementsByTagName("estab")?.[0]?.textContent || '').replace(/\D/g, '').padStart(3, '0');
+      const ptoEmi = (infoTrib.getElementsByTagName("ptoEmi")?.[0]?.textContent || '').replace(/\D/g, '').padStart(3, '0');
+      const secuencial = (infoTrib.getElementsByTagName("secuencial")?.[0]?.textContent || '').replace(/\D/g, '').padStart(9, '0');
       const documentNumber = `${estab}-${ptoEmi}-${secuencial}`;
       
       const infoFact = xmlDoc.getElementsByTagName("infoFactura")?.[0];
+      const infoLiq = xmlDoc.getElementsByTagName("infoLiquidacionCompra")?.[0];
       const infoNC = xmlDoc.getElementsByTagName("infoNotaCredito")?.[0];
       const infoRet = xmlDoc.getElementsByTagName("infoCompRetencion")?.[0];
-      const infoDoc = infoFact || infoNC || infoRet;
-      const receiverId = infoDoc?.getElementsByTagName('identificacionComprador')?.[0]?.textContent?.trim()
-        || infoDoc?.getElementsByTagName('identificacionSujetoRetenido')?.[0]?.textContent?.trim()
-        || '';
-      if (!receiverId || receiverId !== companyRuc) {
-        showToast?.('El XML no identifica a esta empresa como receptora.', 'error');
+      const infoDoc = infoFact || infoLiq || infoNC || infoRet;
+      const receiverId = (infoDoc?.getElementsByTagName('identificacionComprador')?.[0]?.textContent
+        || infoDoc?.getElementsByTagName('identificacionSujetoRetenido')?.[0]?.textContent
+        || infoDoc?.getElementsByTagName('identificacionProveedor')?.[0]?.textContent
+        || '').replace(/\D/g, '');
+      if (!receiverId || !matchesCompanyRuc(receiverId, companyRuc)) {
+        showToast?.(`El XML fue emitido al RUC/CI ${receiverId || 'desconocido'}, pero tu empresa tiene el RUC ${companyRuc}.`, 'error');
         return;
       }
 
       let tipoComprobante = 'factura';
-      if (infoNC) tipoComprobante = 'nota_credito';
+      if (infoLiq) tipoComprobante = 'liquidacion';
+      else if (infoNC) tipoComprobante = 'nota_credito';
       else if (infoRet) tipoComprobante = 'retencion';
 
       const rawDate = infoDoc?.getElementsByTagName("fechaEmision")?.[0]?.textContent?.trim() || getEcuadorDateString();
@@ -188,7 +211,7 @@ export default function ComprasSriView({ transactions = [], showToast, db, appId
       const baseImponible = Number(totalSinImpuesto?.textContent || total / 1.15);
       const ivaValor = Math.round((total - baseImponible) * 100) / 100;
       if (!/^\d{49}$/.test(claveAcceso)) throw new Error('La clave SRI del XML debe tener 49 dígitos.');
-      const invoice = tipoComprobante === 'factura' ? parsePurchaseInvoiceXml(text, products) : null;
+      const invoice = ['factura', 'liquidacion'].includes(tipoComprobante) ? parsePurchaseInvoiceXml(text, products) : null;
 
       // Check for duplicates
       const existing = sriBills.find(b => b.claveAcceso === claveAcceso);
@@ -205,11 +228,12 @@ export default function ComprasSriView({ transactions = [], showToast, db, appId
                 claveAcceso, companyRuc, supplierRuc: ruc, documentNumber, total
               });
             }
-            const sriXml = new DOMParser().parseFromString(sriResult.signedXml, 'text/xml');
-            const sriReceiver = sriXml.getElementsByTagName('identificacionComprador')?.[0]?.textContent?.trim()
-              || sriXml.getElementsByTagName('identificacionSujetoRetenido')?.[0]?.textContent?.trim()
-              || '';
-            if (sriReceiver !== companyRuc) {
+            const sriXml = new DOMParser().parseFromString(cleanXmlSource(sriResult.signedXml), 'text/xml');
+            const sriReceiver = (sriXml.getElementsByTagName('identificacionComprador')?.[0]?.textContent
+              || sriXml.getElementsByTagName('identificacionSujetoRetenido')?.[0]?.textContent
+              || sriXml.getElementsByTagName('identificacionProveedor')?.[0]?.textContent
+              || '').replace(/\D/g, '');
+            if (!matchesCompanyRuc(sriReceiver, companyRuc)) {
               showToast?.('El SRI no confirma a esta empresa como receptora.', 'error');
               return;
             }
