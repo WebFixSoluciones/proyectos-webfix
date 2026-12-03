@@ -6,23 +6,32 @@ import PosProductCard from './PosProductCard';
 import { UiBox, UiCard, UiHeading, UiText, UiLabel } from '../ui/layout';
 import { UiInput, UiSelect, UiTextarea, UiButton, UiModalCloseButton } from '../ui/controls';
 import { UiIconBadge } from '../ui/UiIconBadge';
-import { makeCartItem, validateCartStock, isSellable, productKind } from '../../services/productModel';
-import { settlePayments, cashSessionTotals } from '../../services/paymentModel';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { makeCartItem, validateCartStock, isSellable, productKind, normalizeProduct } from '../../services/productModel';
+import { settlePayments } from '../../services/paymentModel';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createThemedPortal as createPortal } from '../ui/themePortal';
-import { Search, ShoppingCart, Plus, Minus, Trash2, User, Sparkles, CheckCircle2, DollarSign, CreditCard, X, ShieldAlert, Tag, Bookmark, RefreshCw, LogOut, ArrowLeft, ChevronRight, Settings, Barcode, Zap, Eye, Keyboard, History, Download, FileText, Unlock, UserPlus, ChevronDown, Box, LayoutGrid, List, Percent, Sliders, SlidersHorizontal } from 'lucide-react';
-import { doc, getDoc, setDoc, deleteDoc, collection, query, where, getDocs, onSnapshot } from '../../services/financeStore.js';
+import { Search, ShoppingCart, Plus, Minus, Trash2, User, Sparkles, CheckCircle2, DollarSign, CreditCard, X, ShieldAlert, Tag, Bookmark, RefreshCw, LogOut, ArrowLeft, ChevronRight, Settings, Barcode, Zap, Eye, Keyboard, History, Download, FileText, Unlock, UserPlus, ChevronDown, Box, LayoutGrid, List, Percent, Sliders, SlidersHorizontal, Wallet, Calculator } from 'lucide-react';
+import { doc, getDoc, setDoc, deleteDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+import { getAppId } from '../../firebase';
 import { consultarRucSri, getEcuadorDateString, validarIdentificacion } from '../../services/sriService';
 import { calculateTransactionTotals, isDiscountScheduleActive } from '../../services/discountCalcService';
 import { getCuentas } from '../../services/bancosService';
 import PosCreditAuthModal from './PosCreditAuthModal';
 import SaleValidationDialog from './SaleValidationDialog';
+import { PosOpeningScreen, PosCashMovementsModal, PosCashCloseModal } from './PosCashModals';
 import { getPosSaleIssues } from '../../services/saleValidation';
 import { sriDocumentLinks } from '../../services/sriAuthorization';
 import { verifySupervisorPin } from '../../modules/rbac/application/rbacService';
 import { useAuth } from '../../contexts/AuthContext';
 import BarcodeScannerModal from '../../modules/warehouse/ui/BarcodeScannerModal';
 import { resolveWarehouseId } from '../../modules/warehouse/domain/warehouseModel';
+import { fetchUnifiedWarehouses } from '../../modules/warehouse/infrastructure/WarehouseRepository';
+import {
+  computeCashRegisterArqueo,
+  filterPosProducts,
+  mergeCatalogProducts,
+  normalizeCashMovement,
+} from '../../utils/posCashHelpers';
 
 function sanitizeData(obj) {
   if (obj === null || obj === undefined) return null;
@@ -98,11 +107,18 @@ const BarcodeScannerIcon = ({ className = {"style":{"color":"var(--blue-11)"},"c
   </svg>
 );
 
-export default function PosView({ products, thirdParties, transactions = [], discounts = [], promotions = [], showToast, db, appId, onCheckout, onClose, isPreventaOnly, usuario = null, tenantUsers = [] }) {
+export default function PosView({ products: propProducts = [], thirdParties, transactions = [], discounts = [], promotions = [], showToast, db, appId: propAppId, onCheckout, onClose, isPreventaOnly, usuario = null, tenantUsers = [] }) {
   const { userProfile: posUserProfile } = useAuth();
+  const appId = propAppId || getAppId();
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
   const posAudioCtxRef = useRef(null);
   const openingSessionRef = useRef(false);
+  const closingSessionRef = useRef(false);
+  const [liveRawProducts, setLiveRawProducts] = useState([]);
+  const [liveBrands, setLiveBrands] = useState([]);
+  const [tenantWarehouses, setTenantWarehouses] = useState([]);
+  const [isRefreshingCatalog, setIsRefreshingCatalog] = useState(false);
+  const defaultCashierName = posUserProfile?.name || usuario?.displayName || usuario?.email || 'Cajero Principal';
   const getSharedAudioContext = () => {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
@@ -129,34 +145,114 @@ export default function PosView({ products, thirdParties, transactions = [], dis
     try { return saved ? { ...def, ...JSON.parse(saved) } : def; } catch { return def; }
   });
 
-  // Estados de Caja
+  // Estados de Caja y sincronización en vivo de catálogo de inventario
   const [dbCategories, setDbCategories] = useState([]);
 
   useEffect(() => {
-    async function fetchDbCategories() {
-      try {
-        const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'inventory_categories'));
-        setDbCategories(snap.docs.map(doc => doc.data()));
-      } catch (err) {
-        console.error("Error fetching categories in POS:", err);
+    if (!db || !appId) return;
+    const unsubProd = onSnapshot(
+      collection(db, 'artifacts', appId, 'public', 'data', 'inventory_products'),
+      (snap) => {
+        setLiveRawProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (err) => {
+        console.error('Error suscribiendo inventario en vivo en POS:', err);
       }
-    }
-    if (db && appId) {
-      fetchDbCategories();
-    }
+    );
+    const unsubCat = onSnapshot(
+      collection(db, 'artifacts', appId, 'public', 'data', 'inventory_categories'),
+      (snap) => {
+        setDbCategories(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (err) => {
+        console.error('Error suscribiendo categorías en POS:', err);
+      }
+    );
+    const unsubBrand = onSnapshot(
+      collection(db, 'artifacts', appId, 'public', 'data', 'inventory_brands'),
+      (snap) => {
+        setLiveBrands(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      (err) => {
+        console.error('Error suscribiendo marcas en POS:', err);
+      }
+    );
+    fetchUnifiedWarehouses({ firestore: db, tenantId: appId })
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setTenantWarehouses(list);
+          setOpeningForm((prev) =>
+            !prev.branch || prev.branch === 'Matriz Principal' || prev.branch === 'Matriz Quito'
+              ? { ...prev, branch: list[0].name || prev.branch }
+              : prev
+          );
+        }
+      })
+      .catch((err) => console.warn('No se pudieron cargar bodegas para POS:', err));
+
+    return () => {
+      unsubProd();
+      unsubCat();
+      unsubBrand();
+    };
   }, [db, appId]);
+
+  const products = useMemo(() => {
+    const normalizedLive = liveRawProducts.map((raw) =>
+      normalizeProduct(raw, dbCategories, liveBrands)
+    );
+    return mergeCatalogProducts(propProducts, normalizedLive);
+  }, [propProducts, liveRawProducts, dbCategories, liveBrands]);
+
+  const handleRefreshCatalog = useCallback(async () => {
+    if (!db || !appId || isRefreshingCatalog) return;
+    setIsRefreshingCatalog(true);
+    try {
+      const [prodSnap, catSnap, brandSnap] = await Promise.all([
+        getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'inventory_products')),
+        getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'inventory_categories')),
+        getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'inventory_brands')),
+      ]);
+      setLiveRawProducts(prodSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setDbCategories(catSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLiveBrands(brandSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      showToast?.(`Inventario sincronizado (${prodSnap.size} productos)`, 'success');
+    } catch (err) {
+      console.error('Error sincronizando inventario en POS:', err);
+      showToast?.('No se pudo sincronizar el catálogo de inventario.', 'error');
+    } finally {
+      setIsRefreshingCatalog(false);
+    }
+  }, [db, appId, isRefreshingCatalog, showToast]);
 
   const [activeSession, setActiveSession] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(true);
+  const [isOpeningSession, setIsOpeningSession] = useState(false);
+  const [openingError, setOpeningError] = useState('');
   const [openingForm, setOpeningForm] = useState({
-    responsible: 'Cajero Principal',
+    responsible: defaultCashierName,
     initialAmount: 100,
-    branch: 'Matriz Quito',
+    branch: 'Matriz Principal',
     shift: 'Mañana',
     notes: ''
   });
 
+  useEffect(() => {
+    if (defaultCashierName && defaultCashierName !== 'Cajero Principal') {
+      setOpeningForm((prev) =>
+        !prev.responsible || prev.responsible === 'Cajero Principal'
+          ? { ...prev, responsible: defaultCashierName }
+          : prev
+      );
+    }
+  }, [defaultCashierName]);
+
   const [isClosingOpen, setIsClosingOpen] = useState(false);
+  const [isClosingSession, setIsClosingSession] = useState(false);
+  const [isSavingPartialArqueo, setIsSavingPartialArqueo] = useState(false);
+  const [isCashMovementsOpen, setIsCashMovementsOpen] = useState(false);
+  const [cashMovements, setCashMovements] = useState([]);
+  const [denominations, setDenominations] = useState({});
   const [sessionTxs, setSessionTxs] = useState([]);
   const [closingForm, setClosingForm] = useState({
     efectivoReal: 0,
@@ -165,6 +261,14 @@ export default function PosView({ products, thirdParties, transactions = [], dis
     cruceReal: 0,
     notes: ''
   });
+
+  const handleExitPos = useCallback(() => {
+    if (onClose) {
+      onClose();
+    } else {
+      window.history.back();
+    }
+  }, [onClose]);
 
   // Estados de Venta POS
   const [cart, setCart] = useState([]);
@@ -628,7 +732,7 @@ export default function PosView({ products, thirdParties, transactions = [], dis
     if (posConfig.barcodeMode) {
       const interval = setInterval(() => {
         const active = document.activeElement;
-        if (isCheckoutOpen || isQuickAddOpen || isClosingOpen || showPaymentScreen || isSearchModalOpen || isConfigOpen || isHistoryOpen || authDialog?.isOpen) return;
+        if (isCheckoutOpen || isQuickAddOpen || isClosingOpen || isCashMovementsOpen || showPaymentScreen || isSearchModalOpen || isConfigOpen || isHistoryOpen || authDialog?.isOpen) return;
         if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) && active.id !== 'pos-search-input') {
           return;
         }
@@ -667,12 +771,17 @@ export default function PosView({ products, thirdParties, transactions = [], dis
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (!isPreventaOnly && !activeSession && !sessionLoading) {
+          handleExitPos();
+          return;
+        }
         setShowPaymentScreen(false);
         setIsShortcutsOpen(false);
         setIsHistoryOpen(false);
         setIsCheckoutOpen(false);
         setIsQuickAddOpen(false);
         setIsClosingOpen(false);
+        setIsCashMovementsOpen(false);
         setIsConfigOpen(false);
         setIsOptionsDropdownOpen(false);
         setIsDocTypeDropdownOpen(false);
@@ -788,56 +897,214 @@ export default function PosView({ products, thirdParties, transactions = [], dis
     fetchSriConfig();
   }, [appId, db]);
 
-  // Suscribirse a sesiones de caja activa
+  // Suscribirse a sesiones de caja activa (con protección contra bucles infinitos de carga)
   useEffect(() => {
-    if (!appId || !db) return;
+    if (isPreventaOnly) {
+      setSessionLoading(false);
+      return;
+    }
+    if (!appId || !db) {
+      setActiveSession(null);
+      setSessionLoading(false);
+      return;
+    }
+
+    setSessionLoading(true);
+    let settled = false;
+    const safetyTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setSessionLoading(false);
+      }
+    }, 6000);
+
     const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'finances_cash_sessions');
     const q = query(colRef, where('status', '==', 'abierta'));
-    
+
     const unsub = onSnapshot(q, (snap) => {
+      settled = true;
+      clearTimeout(safetyTimer);
       if (!snap.empty) {
-        const d = snap.docs[0];
-        setActiveSession({ id: d.id, ...d.data() });
+        const docs = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => new Date(b.openedAt || 0) - new Date(a.openedAt || 0));
+        setActiveSession(docs[0]);
       } else {
         setActiveSession(null);
       }
       setSessionLoading(false);
     }, (err) => {
-      console.error("Error subscribing to cash sessions:", err);
+      settled = true;
+      clearTimeout(safetyTimer);
+      console.error('Error subscribing to cash sessions:', err);
       setActiveSession(null);
       setSessionLoading(false);
     });
-    return unsub;
-  }, [appId, db]);
 
-  // Manejar apertura de caja (protegido contra doble clic y sesiones concurrentes)
+    return () => {
+      clearTimeout(safetyTimer);
+      unsub();
+    };
+  }, [appId, db, isPreventaOnly]);
+
+  // Suscribirse a movimientos de efectivo (entradas/salidas) de la sesión activa
+  useEffect(() => {
+    if (!appId || !db || !activeSession?.id) {
+      setCashMovements([]);
+      return;
+    }
+    const movCol = collection(db, 'artifacts', appId, 'public', 'data', 'finances_cash_movements');
+    const q = query(movCol, where('sessionId', '==', activeSession.id));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => normalizeCashMovement({ id: d.id, ...d.data() }))
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        setCashMovements(list);
+      },
+      (err) => {
+        console.error('Error subscribing to cash movements:', err);
+      }
+    );
+    return unsub;
+  }, [appId, db, activeSession?.id]);
+
+  // Transacciones de la sesión actual fusionadas en tiempo real (prop global + consulta directa al abrir arqueo)
+  const liveSessionTxs = useMemo(() => {
+    if (!activeSession?.id) return [];
+    const byId = new Map();
+    for (const tx of transactions || []) {
+      if (tx?.cashSessionId === activeSession.id) {
+        byId.set(tx.id || `${tx.date}_${tx.total}_${byId.size}`, tx);
+      }
+    }
+    for (const tx of sessionTxs || []) {
+      if (tx?.cashSessionId === activeSession.id) {
+        byId.set(tx.id || `${tx.date}_${tx.total}_${byId.size}`, tx);
+      }
+    }
+    return Array.from(byId.values());
+  }, [activeSession?.id, transactions, sessionTxs]);
+
+  const liveArqueo = useMemo(
+    () =>
+      computeCashRegisterArqueo({
+        session: activeSession,
+        transactions: liveSessionTxs,
+        movements: cashMovements,
+      }),
+    [activeSession, liveSessionTxs, cashMovements]
+  );
+
+  // Manejar apertura de caja (protegido contra doble clic, errores claros y activación inmediata)
   const handleOpenSession = async (e) => {
     e.preventDefault();
-    if (openingSessionRef.current) return;
+    if (openingSessionRef.current || isOpeningSession) return;
+    setOpeningError('');
+    if (!db || !appId) {
+      const msg = 'No se detectó la empresa activa. Vuelve al ERP e intenta nuevamente.';
+      setOpeningError(msg);
+      showToast(msg, 'error');
+      return;
+    }
     if (activeSession?.status === 'abierta') {
       showToast('Ya existe una sesión de caja abierta.', 'warning');
       return;
     }
-    if (!Number.isFinite(Number(openingForm.initialAmount)) || Number(openingForm.initialAmount) < 0 || !openingForm.responsible.trim()) { showToast('Revisa el responsable y el fondo inicial de caja.', 'error'); return; }
+    const parsedInitial = Number(openingForm.initialAmount);
+    if (!Number.isFinite(parsedInitial) || parsedInitial < 0 || !openingForm.responsible.trim()) {
+      const msg = 'Revisa el nombre del responsable y el fondo inicial (debe ser 0 o mayor).';
+      setOpeningError(msg);
+      showToast(msg, 'error');
+      return;
+    }
     openingSessionRef.current = true;
+    setIsOpeningSession(true);
     try {
-      const sessionId = `session_${new Date().getTime()}`;
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_sessions', sessionId), sanitizeData({
+      const sessionId = `session_${Date.now()}`;
+      const newSession = {
         id: sessionId,
-        responsible: openingForm.responsible,
-        initialAmount: Number(openingForm.initialAmount) || 0,
-        branch: openingForm.branch,
-        shift: openingForm.shift,
-        notes: openingForm.notes,
+        responsible: openingForm.responsible.trim(),
+        initialAmount: Math.round(parsedInitial * 100) / 100,
+        branch: (openingForm.branch || 'Matriz Principal').trim(),
+        shift: openingForm.shift || 'Mañana',
+        notes: (openingForm.notes || '').trim(),
         status: 'abierta',
-        openedAt: new Date().toISOString()
-      }));
-      showToast("Caja registradora abierta con éxito", "success");
+        openedAt: new Date().toISOString(),
+        openedByUid: usuario?.uid || '',
+        openedByEmail: usuario?.email || '',
+      };
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_sessions', sessionId),
+        sanitizeData(newSession)
+      );
+      setActiveSession(newSession);
+      setSessionLoading(false);
+      showToast('Caja registradora abierta con éxito', 'success');
     } catch (err) {
-      console.error(err);
-      showToast("Error al abrir la caja", "error");
+      console.error('Error al abrir la caja:', err);
+      const detail = err?.code === 'permission-denied'
+        ? 'Permisos insuficientes para abrir caja. Verifica tu sesión o plan activo.'
+        : (err?.message || 'Error al abrir la caja. Intenta de nuevo.');
+      setOpeningError(detail);
+      showToast(detail, 'error');
     } finally {
       openingSessionRef.current = false;
+      setIsOpeningSession(false);
+    }
+  };
+
+  // Registrar entrada o salida de efectivo durante la sesión activa
+  const handleAddCashMovement = async ({ type, category, amount, reason, reference }) => {
+    if (!activeSession?.id || !db || !appId) {
+      throw new Error('No hay una sesión de caja activa.');
+    }
+    const movement = normalizeCashMovement({
+      id: `cmov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sessionId: activeSession.id,
+      type,
+      category,
+      amount,
+      reason,
+      reference,
+      createdBy: defaultCashierName,
+      createdAt: new Date().toISOString(),
+      status: 'activo',
+    });
+    await setDoc(
+      doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_movements', movement.id),
+      sanitizeData(movement)
+    );
+    showToast(
+      movement.type === 'ingreso'
+        ? `Entrada de efectivo registrada (+$${movement.amount.toFixed(2)})`
+        : `Salida de efectivo registrada (-$${movement.amount.toFixed(2)})`,
+      'success'
+    );
+  };
+
+  // Anular un movimiento manual de efectivo antes del cierre
+  const handleVoidCashMovement = async (mov) => {
+    if (!mov?.id || !db || !appId) return;
+    const confirmed = await confirmAction(
+      `¿Anular esta ${mov.type === 'ingreso' ? 'entrada' : 'salida'} de efectivo por $${Number(mov.amount || 0).toFixed(2)}?`
+    );
+    if (!confirmed) return;
+    try {
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_movements', mov.id),
+        sanitizeData({
+          status: 'anulado',
+          voidedAt: new Date().toISOString(),
+          voidedBy: defaultCashierName,
+        }),
+        { merge: true }
+      );
+      showToast('Movimiento de efectivo anulado', 'success');
+    } catch (err) {
+      console.error('Error anulando movimiento de caja:', err);
+      showToast('No se pudo anular el movimiento', 'error');
     }
   };
 
@@ -848,77 +1115,167 @@ export default function PosView({ products, thirdParties, transactions = [], dis
       const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'finances_transactions');
       const q = query(colRef, where('cashSessionId', '==', activeSession.id));
       const snap = await getDocs(q);
-      const txs = snap.docs.map(d => d.data());
+      const txs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       setSessionTxs(txs);
-      
-      const cashTotal = cashSessionTotals(txs).efectivo;
-      const cardTotal = cashSessionTotals(txs).tarjeta;
-      const transTotal = cashSessionTotals(txs).transferencia;
-      const cruceTotal = cashSessionTotals(txs).cruce_cuentas;
-      
-      const initialAmt = Number(activeSession.initialAmount || 0);
+
+      const snapshotArqueo = computeCashRegisterArqueo({
+        session: activeSession,
+        transactions: txs.length > 0 ? txs : liveSessionTxs,
+        movements: cashMovements,
+      });
+
+      setDenominations({});
       setClosingForm({
-        efectivoReal: (initialAmt + cashTotal).toFixed(2),
-        tarjetaReal: cardTotal.toFixed(2),
-        transferenciaReal: transTotal.toFixed(2),
-        cruceReal: cruceTotal.toFixed(2),
+        efectivoReal: snapshotArqueo.expectedTotals.efectivo.toFixed(2),
+        tarjetaReal: snapshotArqueo.expectedTotals.tarjeta.toFixed(2),
+        transferenciaReal: snapshotArqueo.expectedTotals.transferencia.toFixed(2),
+        cruceReal: snapshotArqueo.expectedTotals.cruce_cuentas.toFixed(2),
         notes: ''
       });
       setIsClosingOpen(true);
     } catch (err) {
-      console.error(err);
-      showToast("Error al cargar arqueo", "error");
+      console.error('Error al cargar arqueo:', err);
+      showToast('Error al cargar arqueo de caja', 'error');
     }
   };
 
-  // Cerrar caja
+  // Guardar un arqueo parcial de auditoría sin cerrar la caja
+  const handleSavePartialArqueo = async (arqueoData) => {
+    if (!activeSession?.id || isSavingPartialArqueo) return;
+    setIsSavingPartialArqueo(true);
+    try {
+      const entry = {
+        id: `arq_${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        createdBy: defaultCashierName,
+        expectedTotals: arqueoData.expectedTotals,
+        reconciliation: arqueoData.realTotals,
+        differences: arqueoData.differences,
+        cashMovements: arqueoData.cashMovements,
+        denominations,
+        status: arqueoData.status,
+        notes: closingForm.notes || '',
+      };
+      const prevList = Array.isArray(activeSession.partialArqueos) ? activeSession.partialArqueos : [];
+      const updatedList = [...prevList, entry];
+      await setDoc(
+        doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_sessions', activeSession.id),
+        sanitizeData({
+          partialArqueos: updatedList,
+          lastArqueoAt: entry.createdAt,
+        }),
+        { merge: true }
+      );
+      setActiveSession((prev) => (prev ? { ...prev, partialArqueos: updatedList, lastArqueoAt: entry.createdAt } : prev));
+      showToast('Arqueo parcial registrado sin cerrar la caja', 'success');
+    } catch (err) {
+      console.error('Error guardando arqueo parcial:', err);
+      showToast('No se pudo guardar el arqueo parcial', 'error');
+    } finally {
+      setIsSavingPartialArqueo(false);
+    }
+  };
+
+  // Imprimir comprobante de Arqueo / Cierre de Caja
+  const handlePrintCashReport = (arqueoData) => {
+    if (!activeSession) return;
+    const win = window.open('', '_blank', 'width=420,height=720');
+    if (!win) {
+      showToast('Permite las ventanas emergentes para imprimir el reporte.', 'warning');
+      return;
+    }
+    const activeMovs = cashMovements.filter((m) => m.status !== 'anulado');
+    const movRows = activeMovs
+      .map(
+        (m) =>
+          `<tr><td>${m.type === 'ingreso' ? 'ENT' : 'SAL'} - ${String(m.reason || m.category).replace(/</g, '&lt;')}</td><td style="text-align:right;font-family:monospace">${m.type === 'ingreso' ? '+' : '-'}$${Number(m.amount).toFixed(2)}</td></tr>`
+      )
+      .join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Arqueo de Caja</title>
+      <style>
+        body{font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#111;padding:16px;max-width:340px;margin:0 auto;}
+        h2{margin:0 0 4px;font-size:15px;text-align:center;}
+        .muted{color:#555;font-size:11px;text-align:center;margin-bottom:10px;}
+        hr{border:0;border-top:1px dashed #999;margin:10px 0;}
+        table{width:100%;border-collapse:collapse;}
+        td{padding:3px 0;vertical-align:top;}
+        .r{text-align:right;font-family:monospace;}
+        .b{font-weight:700;}
+      </style></head><body>
+      <h2>ARQUEO / CIERRE DE CAJA POS</h2>
+      <div class="muted">${String(activeSession.branch || '').replace(/</g, '&lt;')} • Turno ${String(activeSession.shift || '').replace(/</g, '&lt;')}</div>
+      <table>
+        <tr><td>Cajero:</td><td class="r b">${String(activeSession.responsible || '').replace(/</g, '&lt;')}</td></tr>
+        <tr><td>Apertura:</td><td class="r">${new Date(activeSession.openedAt).toLocaleString('es-EC')}</td></tr>
+        <tr><td>Impreso:</td><td class="r">${new Date().toLocaleString('es-EC')}</td></tr>
+        <tr><td>Ventas válidas:</td><td class="r">${arqueoData.validSalesCount}</td></tr>
+      </table>
+      <hr/>
+      <table>
+        <tr><td>Fondo inicial</td><td class="r">$${arqueoData.initialAmount.toFixed(2)}</td></tr>
+        <tr><td>Ventas en efectivo</td><td class="r">$${arqueoData.salesByMethod.efectivo.toFixed(2)}</td></tr>
+        <tr><td>+ Entradas efectivo</td><td class="r">+$${arqueoData.cashMovements.entries.toFixed(2)}</td></tr>
+        <tr><td>- Salidas efectivo</td><td class="r">-$${arqueoData.cashMovements.withdrawals.toFixed(2)}</td></tr>
+        <tr class="b"><td>Efectivo esperado</td><td class="r">$${arqueoData.expectedTotals.efectivo.toFixed(2)}</td></tr>
+        <tr><td>Efectivo contado</td><td class="r">$${arqueoData.realTotals.efectivo.toFixed(2)}</td></tr>
+        <tr><td>Tarjeta (esp / real)</td><td class="r">$${arqueoData.expectedTotals.tarjeta.toFixed(2)} / $${arqueoData.realTotals.tarjeta.toFixed(2)}</td></tr>
+        <tr><td>Transferencia (esp / real)</td><td class="r">$${arqueoData.expectedTotals.transferencia.toFixed(2)} / $${arqueoData.realTotals.transferencia.toFixed(2)}</td></tr>
+        <tr><td>Crédito / Cruce (esp / real)</td><td class="r">$${arqueoData.expectedTotals.cruce_cuentas.toFixed(2)} / $${arqueoData.realTotals.cruce_cuentas.toFixed(2)}</td></tr>
+      </table>
+      <hr/>
+      <table>
+        <tr class="b"><td>DIFERENCIA TOTAL (${arqueoData.status.toUpperCase()})</td><td class="r">${arqueoData.differences.total >= 0 ? '+' : ''}$${arqueoData.differences.total.toFixed(2)}</td></tr>
+      </table>
+      ${movRows ? `<hr/><div class="b" style="margin-bottom:4px">Movimientos de Efectivo (${activeMovs.length})</div><table>${movRows}</table>` : ''}
+      ${closingForm.notes ? `<hr/><div><span class="b">Obs:</span> ${String(closingForm.notes).replace(/</g, '&lt;')}</div>` : ''}
+      <script>window.onload=function(){window.print();}</script>
+    </body></html>`;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  };
+
+  // Cerrar caja definitivamente
   const handleCloseSession = async (e) => {
     e.preventDefault();
+    if (closingSessionRef.current || isClosingSession || !activeSession?.id) return;
+    closingSessionRef.current = true;
+    setIsClosingSession(true);
     try {
-      const cashTotal = cashSessionTotals(sessionTxs).efectivo;
-      const cardTotal = cashSessionTotals(sessionTxs).tarjeta;
-      const transTotal = cashSessionTotals(sessionTxs).transferencia;
-      const cruceTotal = cashSessionTotals(sessionTxs).cruce_cuentas;
-
-      const initialAmt = Number(activeSession.initialAmount || 0);
-      const expectedCash = initialAmt + cashTotal;
-      const diffCash = (Number(closingForm.efectivoReal) || 0) - expectedCash;
-      const diffCard = (Number(closingForm.tarjetaReal) || 0) - cardTotal;
-      const diffTrans = (Number(closingForm.transferenciaReal) || 0) - transTotal;
-      const diffCruce = (Number(closingForm.cruceReal) || 0) - cruceTotal;
-      const totalDifference = diffCash + diffCard + diffTrans + diffCruce;
+      const finalArqueo = computeCashRegisterArqueo({
+        session: activeSession,
+        transactions: liveSessionTxs,
+        movements: cashMovements,
+        counted: closingForm,
+      });
 
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_cash_sessions', activeSession.id), sanitizeData({
         status: 'cerrada',
         closedAt: new Date().toISOString(),
-        expectedTotals: {
-          efectivo: expectedCash,
-          tarjeta: cardTotal,
-          transferencia: transTotal,
-          cruce_cuentas: cruceTotal
-        },
-        reconciliation: {
-          efectivo: Number(closingForm.efectivoReal) || 0,
-          tarjeta: Number(closingForm.tarjetaReal) || 0,
-          transferencia: Number(closingForm.transferenciaReal) || 0,
-          cruce_cuentas: Number(closingForm.cruceReal) || 0
-        },
-        differences: {
-          efectivo: diffCash,
-          tarjeta: diffCard,
-          transferencia: diffTrans,
-          cruce_cuentas: diffCruce,
-          total: totalDifference
-        },
-        closingNotes: closingForm.notes
+        closedBy: defaultCashierName,
+        validSalesCount: finalArqueo.validSalesCount,
+        salesByMethod: finalArqueo.salesByMethod,
+        cashMovementsSummary: finalArqueo.cashMovements,
+        denominations,
+        expectedTotals: finalArqueo.expectedTotals,
+        reconciliation: finalArqueo.realTotals,
+        differences: finalArqueo.differences,
+        reconciliationStatus: finalArqueo.status,
+        closingNotes: (closingForm.notes || '').trim(),
       }), { merge: true });
 
-      showToast("Caja registradora cerrada y cuadre completado", "success");
+      showToast('Caja registradora cerrada y cuadre guardado con éxito', 'success');
       setIsClosingOpen(false);
+      setIsCashMovementsOpen(false);
       setActiveSession(null);
+      setCashMovements([]);
+      setSessionTxs([]);
     } catch (err) {
-      console.error(err);
-      showToast("Error al cerrar caja", "error");
+      console.error('Error al cerrar caja:', err);
+      showToast(err?.message || 'Error al cerrar caja', 'error');
+    } finally {
+      closingSessionRef.current = false;
+      setIsClosingSession(false);
     }
   };
 
@@ -1355,84 +1712,66 @@ export default function PosView({ products, thirdParties, transactions = [], dis
       .sort((a, b) => b.salesCount - a.salesCount);
   }, [products, transactions]);
 
-  // Filtrado de Productos (Izquierda)
-  const filteredProducts = products.filter(p => {
-    if (!isSellable(p)) return false;
-    const matchesSearch = (p.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          (p.sku || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          (p.codigoBarras || '').includes(searchTerm);
-    const matchesBrand = filterBrand === 'all' || p.marca === filterBrand;
-    const matchesCategory = filterCategory === 'all' || p.categoria === filterCategory;
-    const matchesWarehouse = filterWarehouse === 'all' || p.bodega === filterWarehouse;
-    const matchesStock = filterStock === 'all' || (p.type === 'producto' && p.stock > 0);
+  // Filtrado de Productos (Izquierda) — búsqueda multipalabra sin tildes sobre nombre, SKU, código de barras, marca y categoría
+  const filteredProducts = useMemo(
+    () =>
+      filterPosProducts(products, {
+        searchTerm,
+        filterBrand,
+        filterCategory,
+        filterWarehouse,
+        filterStock,
+      }),
+    [products, searchTerm, filterBrand, filterCategory, filterWarehouse, filterStock]
+  );
 
-    return matchesSearch && matchesBrand && matchesCategory && matchesWarehouse && matchesStock;
-  });
+  // Si un filtro de categoría/marca/bodega oculta resultados durante la búsqueda de texto, calculamos coincidencias globales
+  const globalSearchMatchesCount = useMemo(() => {
+    if (!searchTerm.trim() || filteredProducts.length > 0) return 0;
+    const hasExtraFilters =
+      filterBrand !== 'all' || filterCategory !== 'all' || filterWarehouse !== 'all' || filterStock !== 'all';
+    if (!hasExtraFilters) return 0;
+    return filterPosProducts(products, { searchTerm }).length;
+  }, [products, searchTerm, filteredProducts.length, filterBrand, filterCategory, filterWarehouse, filterStock]);
 
   if (!isPreventaOnly) {
     if (sessionLoading) {
-      return (
-        <UiBox {...{"className":"flex justify-center items-center h-64"}}>
-          <UiBox {...{"style":{"borderRadius":"var(--radius-3)"},"className":"animate-spin h-8 w-8"}}></UiBox>
-        </UiBox>
+      return createPortal(
+        <UiBox
+          style={{ backgroundColor: 'var(--color-panel-solid)', color: 'var(--gray-12)' }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 p-6"
+        >
+          <div className="w-10 h-10 rounded-full border-2 border-[#E3E3E3] border-t-[#0B996F] animate-spin" />
+          <UiText size="2" weight="bold" color="gray" highContrast>
+            Verificando estado de caja POS...
+          </UiText>
+          <UiButton
+            type="button"
+            variant="surface"
+            color="gray"
+            onClick={handleExitPos}
+            className="inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft size={15} />
+            Volver al ERP
+          </UiButton>
+        </UiBox>,
+        document.body
       );
     }
 
-    // PANTALLA 1: APERTURA DE CAJA
+    // PANTALLA 1: APERTURA DE CAJA (con botón Volver al ERP para no bloquear navegación)
     if (!activeSession) {
-      return createPortal(
-        <UiBox {...mergeThemeProps({"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-11)"},"className":"fixed inset-0 z-[100] flex items-center justify-center p-4 duration-300"})}>
-          {/* Decorative background blobs */}
-          <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","backgroundColor":"var(--green-3)"},"className":"absolute top-[-10%] left-[-5%] w-[30rem] h-[30rem] opacity-20 pointer-events-none"})}></UiBox>
-          <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","backgroundColor":"var(--orange-3)"},"className":"absolute bottom-[-10%] right-[-5%] w-[30rem] h-[30rem] opacity-20 pointer-events-none"})}></UiBox>
-
-          <UiCard {...mergeThemeProps({"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-11)"},"className":"w-full max-w-md p-8 space-y-6 duration-300"})}>
-            <UiBox {...{"className":"text-center space-y-2"}}>
-              <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--green-3)","color":"var(--green-11)"},"className":"mx-auto w-14 h-14 flex items-center justify-center"})}>
-                <DollarSign size={26} />
-              </UiBox>
-              <UiHeading as="h2" {...mergeThemeProps({"size":"5","weight":"regular","color":"gray","highContrast":true})}>Apertura de Caja POS</UiHeading>
-              <UiText as="p" {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true})}>Es necesario ingresar el fondo inicial para habilitar la caja registradora.</UiText>
-            </UiBox>
-
-            <form onSubmit={handleOpenSession} {...{"className":"space-y-4"}}>
-              <UiBox>
-                <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5 ml-1"})}>Responsable / Cajero</UiLabel>
-                <UiInput type="text" required value={openingForm.responsible} onChange={e => setOpeningForm({...openingForm, responsible: e.target.value})} {...mergeThemeProps({"size":"2","className":"w-full"})} />
-              </UiBox>
-              
-              <UiBox {...{"className":"grid grid-cols-2 gap-4"}}>
-                <UiBox>
-                  <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5 ml-1"})}>Sucursal</UiLabel>
-                  <UiInput type="text" required value={openingForm.branch} onChange={e => setOpeningForm({...openingForm, branch: e.target.value})} {...mergeThemeProps({"size":"2","className":"w-full"})} />
-                </UiBox>
-                <UiBox>
-                  <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5 ml-1"})}>Turno</UiLabel>
-                  <UiSelect value={openingForm.shift} onChange={e => setOpeningForm({...openingForm, shift: e.target.value})} {...mergeThemeProps({"size":"2","className":"w-full cursor-pointer"})}>
-                    <option value="Mañana" {...{"style":{"color":"var(--gray-12)","backgroundColor":"var(--color-panel-solid)"}}}>Mañana</option>
-                    <option value="Tarde" {...{"style":{"color":"var(--gray-12)","backgroundColor":"var(--color-panel-solid)"}}}>Tarde</option>
-                    <option value="Noche" {...{"style":{"color":"var(--gray-12)","backgroundColor":"var(--color-panel-solid)"}}}>Noche</option>
-                  </UiSelect>
-                </UiBox>
-              </UiBox>
-
-              <UiBox>
-                <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5 ml-1"})}>Fondo Inicial ($ USD)</UiLabel>
-                <UiInput type="number" required step="0.01" value={openingForm.initialAmount} onChange={e => setOpeningForm({...openingForm, initialAmount: e.target.value})} {...mergeThemeProps({"size":"2","className":"w-full"})} />
-              </UiBox>
-
-              <UiBox>
-                <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5 ml-1"})}>Observaciones de Entrada</UiLabel>
-                <UiTextarea value={openingForm.notes} onChange={e => setOpeningForm({...openingForm, notes: e.target.value})} {...mergeThemeProps({"size":"2","className":"w-full resize-none"})} placeholder="Sin novedades..." />
-              </UiBox>
-
-              <UiButton type="submit" {...{"variant":"solid","color":"blue","className":"w-full mt-4"}}>
-                Abrir Caja y Activar POS
-              </UiButton>
-            </form>
-          </UiCard>
-        </UiBox>,
-        document.body
+      return (
+        <PosOpeningScreen
+          openingForm={openingForm}
+          setOpeningForm={setOpeningForm}
+          warehouses={tenantWarehouses}
+          isOpening={isOpeningSession}
+          openingError={openingError}
+          onSubmit={handleOpenSession}
+          onExit={handleExitPos}
+        />
       );
     }
   }
@@ -1671,16 +2010,32 @@ export default function PosView({ products, thirdParties, transactions = [], dis
             )}
           </UiBox>
 
-          {/* INFO LOCAL Y BOTONES DE AJUSTE */}
-          <UiBox {...{"className":"flex items-center gap-2 sm:gap-3"}}>
-            <UiBox {...{"className":"select-none hidden md:block"}}>
-              <UiText {...{"weight":"bold","color":"gray","highContrast":true}}>
-                {activeSession?.branch || 'MATRIZ QUITO'} : 
-              </UiText>
-              <UiText {...{"weight":"bold","color":"gray"}}>
-                {' '}Fondo ${Number(activeSession?.initialAmount ?? 0).toFixed(0)}
-              </UiText>
-            </UiBox>
+          {/* INFO LOCAL Y BOTONES DE CAJA / AJUSTE */}
+          <UiBox {...{"className":"flex items-center gap-1.5 sm:gap-2"}}>
+            {!isPreventaOnly && activeSession && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsCashMovementsOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg border border-[#B3F4CB] bg-[#E8FEDF] hover:bg-[#D5F9C7] text-[#004227] text-xs font-bold cursor-pointer transition-colors shrink-0"
+                  title="Registrar Entrada o Salida de Efectivo en Caja"
+                >
+                  <Wallet size={15} />
+                  <span className="hidden xl:inline max-w-[110px] truncate">{activeSession.branch || 'Caja'}:</span>
+                  <span className="font-mono">${liveArqueo.expectedTotals.efectivo.toFixed(2)}</span>
+                </button>
+                <UiButton iconOnly
+                  type="button"
+                  onClick={handleOpenCloseModal}
+                  variant="surface"
+                  color="gray"
+                  className="w-10 flex items-center justify-center cursor-pointer shrink-0"
+                  title="Arqueo y Cierre de Caja"
+                >
+                  <Calculator size={17} />
+                </UiButton>
+              </>
+            )}
             
             {/* Dropdown del Gear (Settings) */}
             <UiBox {...{"className":"relative options-gear-container"}}>
@@ -1694,7 +2049,7 @@ export default function PosView({ products, thirdParties, transactions = [], dis
               </UiButton>
               
               {isOptionsDropdownOpen && (
-                <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"absolute right-0 mt-1.5 w-52 z-50 py-1"}}>
+                <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"absolute right-0 mt-1.5 w-56 z-50 py-1"}}>
                   {hasSuspendedSale && (
                     <UiButton
                       type="button"
@@ -1736,6 +2091,19 @@ export default function PosView({ products, thirdParties, transactions = [], dis
                     <UiButton
                       type="button"
                       onClick={() => {
+                        setIsCashMovementsOpen(true);
+                        setIsOptionsDropdownOpen(false);
+                      }}
+                      {...{"size":"2","color":"green","className":"w-full text-left flex items-center gap-2"}}
+                    >
+                      <Wallet size={13} />
+                      <UiText>Entrada / Salida Efectivo</UiText>
+                    </UiButton>
+                  )}
+                  {!isPreventaOnly && (
+                    <UiButton
+                      type="button"
+                      onClick={() => {
                         handleOpenCloseModal();
                         setIsOptionsDropdownOpen(false);
                       }}
@@ -1763,13 +2131,7 @@ export default function PosView({ products, thirdParties, transactions = [], dis
             {/* Botón Salir */}
             <UiButton iconOnly
               type="button" 
-              onClick={() => {
-                if (onClose) {
-                  onClose();
-                } else {
-                  window.location.reload();
-                }
-              }} 
+              onClick={handleExitPos} 
               {...{"variant":"surface","color":"blue","className":"w-10 flex items-center justify-center cursor-pointer"}} 
               title="Volver al ERP / Cerrar POS"
             >
@@ -2200,8 +2562,19 @@ export default function PosView({ products, thirdParties, transactions = [], dis
               })}
             </UiBox>
 
-            {/* Right: Camera Barcode Scanner + Grid & List Switcher */}
+            {/* Right: Sync Inventory + Camera Barcode Scanner + Grid & List Switcher */}
             <UiBox {...{"style":{"borderLeft":"1px solid var(--gray-a6)"},"className":"flex items-center gap-1.5 shrink-0 pl-3"}}>
+              <UiButton iconOnly
+                type="button"
+                onClick={handleRefreshCatalog}
+                disabled={isRefreshingCatalog}
+                variant="soft"
+                color="gray"
+                className="cursor-pointer"
+                title="Sincronizar catálogo e inventario en tiempo real"
+              >
+                <RefreshCw size={16} className={isRefreshingCatalog ? 'animate-spin' : ''} />
+              </UiButton>
               <UiButton iconOnly
                 type="button"
                 onClick={() => setIsCameraScannerOpen(true)}
@@ -2322,9 +2695,40 @@ export default function PosView({ products, thirdParties, transactions = [], dis
                 return <PosProductCard key={p.id} product={p} imageUrl={getProductImageUrl(p)} quantity={quantityInCart} outOfStock={isOutOfStock} lowStock={isLowStock} onAdd={() => addToCart(p)} />;
               })}
               {filteredProducts.length === 0 && (
-                <UiBox {...{"style":{"color":"var(--gray-12)"},"className":"col-span-full flex flex-col items-center justify-center py-24"}}>
-                  <ShoppingCart size={40} {...{"className":"opacity-30 mb-2"}} />
-                  <UiText as="p" {...{"size":"1","className":"italic"}}>No hay productos que coincidan con los filtros.</UiText>
+                <UiBox {...{"style":{"color":"var(--gray-12)"},"className":"col-span-full flex flex-col items-center justify-center py-20 gap-3 text-center"}}>
+                  <ShoppingCart size={40} {...{"className":"opacity-30"}} />
+                  <UiText as="p" {...{"size":"2","color":"gray"}}>No hay productos que coincidan con la búsqueda o filtros activos.</UiText>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {globalSearchMatchesCount > 0 && (
+                      <UiButton
+                        type="button"
+                        variant="solid"
+                        color="blue"
+                        size="2"
+                        onClick={() => {
+                          setFilterCategory('all');
+                          setFilterBrand('all');
+                          setFilterWarehouse('all');
+                          setFilterStock('all');
+                        }}
+                        className="cursor-pointer"
+                      >
+                        Mostrar {globalSearchMatchesCount} coincidencia(s) en todas las categorías
+                      </UiButton>
+                    )}
+                    <UiButton
+                      type="button"
+                      variant="surface"
+                      color="gray"
+                      size="2"
+                      onClick={handleRefreshCatalog}
+                      disabled={isRefreshingCatalog}
+                      className="inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw size={14} className={isRefreshingCatalog ? 'animate-spin' : ''} />
+                      Sincronizar Inventario
+                    </UiButton>
+                  </div>
                 </UiBox>
               )}
             </UiBox>
@@ -2806,83 +3210,38 @@ export default function PosView({ products, thirdParties, transactions = [], dis
         </>
       )}
 
-      {/* APERTURA Y CIERRE DE CAJA DIALOG */}
-      {isClosingOpen && (
-        <UiBox style={{ backgroundColor: 'var(--black-a7)' }} className="fixed inset-0 z-[240] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <UiCard {...mergeThemeProps({"className":"w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 duration-300"}, {}, {"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"}})}>
-            <UiBox style={{ borderBottom: '1px solid var(--gray-a6)' }} className="flex justify-between items-center mb-4 pb-2">
-              <UiHeading as="h3" size="2" weight="bold" color="red" className="flex items-center gap-2">
-                <ShieldAlert size={16} /> Arqueo y Cierre de Caja
-              </UiHeading>
-              <UiButton iconOnly type="button" onClick={() => setIsClosingOpen(false)} color="gray" className="cursor-pointer">
-                <X size={15} />
-              </UiButton>
-            </UiBox>
-            <UiText as="p" {...mergeThemeProps({"size":"1","color":"gray","highContrast":true,"weight":"bold","className":"mb-4 leading-normal"})}>
-              Verifica los montos acumulados por ventas en esta sesión y digita los valores reales contados.
-            </UiText>
+      {/* ENTRADAS Y SALIDAS DE EFECTIVO EN CAJA */}
+      <PosCashMovementsModal
+        isOpen={isCashMovementsOpen}
+        onClose={() => setIsCashMovementsOpen(false)}
+        activeSession={activeSession}
+        arqueo={liveArqueo}
+        movements={cashMovements}
+        onAddMovement={handleAddCashMovement}
+        onVoidMovement={handleVoidCashMovement}
+      />
 
-            <form onSubmit={handleCloseSession} {...{"className":"space-y-4"}}>
-              <UiBox {...{"className":"space-y-2"}}>
-                <UiBox {...mergeThemeProps({"style":{"borderBottom":"1px solid var(--gray-a6)"},"className":"grid grid-cols-2 gap-2 pb-2"}, {}, {"style":{"color":"var(--gray-12)"}})}>
-                  <UiText>Método de Pago</UiText>
-                  <UiText {...{"className":"text-right"}}>Físico / Real</UiText>
-                </UiBox>
-                
-                <UiBox {...{"className":"flex justify-between items-center"}}>
-                  <UiBox>
-                    <UiText as="p" {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>Efectivo en Caja</UiText>
-                    <UiText as="p" {...mergeThemeProps({"size":"1","color":"gray","highContrast":true,"weight":"bold"})}>
-                      Esperado: ${(Number(activeSession.initialAmount || 0) + cashSessionTotals(sessionTxs).efectivo).toFixed(2)} (inc. Fondo)
-                    </UiText>
-                  </UiBox>
-                  <UiInput type="number" step="0.01" value={closingForm.efectivoReal} onChange={e => setClosingForm({...closingForm, efectivoReal: e.target.value})} {...mergeThemeProps({"className":"w-24 text-right"})} />
-                </UiBox>
-
-                <UiBox {...{"className":"flex justify-between items-center"}}>
-                  <UiBox>
-                    <UiText as="p" {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>Tarjeta Débito/Crédito</UiText>
-                    <UiText as="p" {...mergeThemeProps({"size":"1","color":"gray","highContrast":true,"weight":"bold"})}>
-                      Esperado: ${cashSessionTotals(sessionTxs).tarjeta.toFixed(2)}
-                    </UiText>
-                  </UiBox>
-                  <UiInput type="number" step="0.01" value={closingForm.tarjetaReal} onChange={e => setClosingForm({...closingForm, tarjetaReal: e.target.value})} {...mergeThemeProps({"className":"w-24 text-right"})} />
-                </UiBox>
-
-                <UiBox {...{"className":"flex justify-between items-center"}}>
-                  <UiBox>
-                    <UiText as="p" {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>Transferencias</UiText>
-                    <UiText as="p" {...mergeThemeProps({"size":"1","color":"gray","highContrast":true,"weight":"bold"})}>
-                      Esperado: ${cashSessionTotals(sessionTxs).transferencia.toFixed(2)}
-                    </UiText>
-                  </UiBox>
-                  <UiInput type="number" step="0.01" value={closingForm.transferenciaReal} onChange={e => setClosingForm({...closingForm, transferenciaReal: e.target.value})} {...mergeThemeProps({"className":"w-24 text-right"})} />
-                </UiBox>
-
-                <UiBox {...{"className":"flex justify-between items-center"}}>
-                  <UiBox>
-                    <UiText as="p" {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>Cruce de Cuentas</UiText>
-                    <UiText as="p" {...mergeThemeProps({"size":"1","color":"gray","highContrast":true,"weight":"bold"})}>
-                      Esperado: ${cashSessionTotals(sessionTxs).cruce_cuentas.toFixed(2)}
-                    </UiText>
-                  </UiBox>
-                  <UiInput type="number" step="0.01" value={closingForm.cruceReal} onChange={e => setClosingForm({...closingForm, cruceReal: e.target.value})} {...mergeThemeProps({"className":"w-24 text-right"})} />
-                </UiBox>
-              </UiBox>
-
-              <UiBox>
-                <UiLabel {...mergeThemeProps({"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"block mb-1.5"})}>Observaciones Arqueo</UiLabel>
-                <UiTextarea value={closingForm.notes} onChange={e => setClosingForm({...closingForm, notes: e.target.value})} {...mergeThemeProps({"className":"w-full"})} placeholder="Escribe discrepancias si las hay..." />
-              </UiBox>
-
-              <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)"},"className":"flex justify-end gap-2.5 mt-6 pt-3"})}>
-                <UiButton type="button" onClick={() => setIsClosingOpen(false)} {...{"variant":"surface","color":"blue"}}>Cancelar</UiButton>
-                <UiButton type="submit" {...{"variant":"soft","color":"red"}}>Confirmar y Cerrar Caja</UiButton>
-              </UiBox>
-            </form>
-          </UiCard>
-        </UiBox>
-      )}
+      {/* ARQUEO Y CIERRE DE CAJA DIALOG */}
+      <PosCashCloseModal
+        isOpen={isClosingOpen}
+        onClose={() => setIsClosingOpen(false)}
+        activeSession={activeSession}
+        sessionTxs={liveSessionTxs}
+        cashMovements={cashMovements}
+        closingForm={closingForm}
+        setClosingForm={setClosingForm}
+        denominations={denominations}
+        setDenominations={setDenominations}
+        isClosing={isClosingSession}
+        isSavingPartial={isSavingPartialArqueo}
+        onSavePartialArqueo={handleSavePartialArqueo}
+        onConfirmClose={handleCloseSession}
+        onOpenMovements={() => {
+          setIsClosingOpen(false);
+          setIsCashMovementsOpen(true);
+        }}
+        onPrintReport={handlePrintCashReport}
+      />
 
       {/* CHECKOUT WIZARD MODAL (FULLSCREEN PASOS) */}
       {isCheckoutOpen && (
@@ -3877,29 +4236,19 @@ export default function PosView({ products, thirdParties, transactions = [], dis
       {/* MODAL: BUSCADOR PROFESIONAL DE PRODUCTOS NAVEGABLE PARA PANTALLAS TÁCTILES */}
       {isSearchModalOpen && (() => {
 
-        // Filtrar productos para el modal
-        const modalFilteredProducts = products.filter(p => {
-          if (!isSellable(p)) return false;
-          // Búsqueda por texto
-          const matchesSearch = !modalSearch || 
-            (p.name || '').toLowerCase().includes(modalSearch.toLowerCase()) || 
-            (p.sku || '').toLowerCase().includes(modalSearch.toLowerCase()) || 
-            (p.codigoBarras || '').includes(modalSearch);
-          
-          // Categoría, Marca, Bodega
-          const matchesCategory = modalCat === 'all' || p.categoria === modalCat;
-          const matchesBrand = modalBrand === 'all' || p.marca === modalBrand;
-          const matchesWarehouse = modalWh === 'all' || p.bodega === modalWh;
-          
-          // Filtro rápido de más vendidos
-          let matchesTab = true;
-          if (modalTab === 'best_sellers') {
-            const bs = bestSellers.find(item => item.id === p.id);
-            matchesTab = bs && bs.salesCount > 0;
-          }
-
-          return matchesSearch && matchesCategory && matchesBrand && matchesWarehouse && matchesTab;
+        // Filtrar productos para el modal (búsqueda multipalabra sin tildes)
+        const baseModalFiltered = filterPosProducts(products, {
+          searchTerm: modalSearch,
+          filterCategory: modalCat,
+          filterBrand: modalBrand,
+          filterWarehouse: modalWh,
         });
+        const modalFilteredProducts = modalTab === 'best_sellers'
+          ? baseModalFiltered.filter(p => {
+              const bs = bestSellers.find(item => item.id === p.id);
+              return bs && bs.salesCount > 0;
+            })
+          : baseModalFiltered;
 
         // Ordenar en caso de ser "más vendidos"
         const finalModalProducts = modalTab === 'best_sellers' 

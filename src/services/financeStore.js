@@ -46,14 +46,27 @@ export function ensureFinanceMigration(db = defaultDb, tenant = getAppId()) {
   return pending.get(tenant);
 }
 
-function ready(db = defaultDb) {
-  const tenant = getAppId();
-  return ensureFinanceMigration(db, tenant);
+function isFinanceCollectionTarget(target) {
+  const path = String(target?.path || target?._query?.path?.segments?.join('/') || '');
+  if (!path) return false;
+  return FINANCE_COLLECTIONS.some(name => path.includes(`/${name}`) || path.startsWith(name));
 }
-export async function getDoc(...args) { await ready(); return firebase.getDoc(...args); }
-export async function getDocs(...args) { await ready(); return firebase.getDocs(...args); }
-export async function addDoc(...args) { await ready(); return firebase.addDoc(...args); }
-export async function setDoc(...args) { await ready(); return firebase.setDoc(...args); }
-export async function updateDoc(...args) { await ready(); return firebase.updateDoc(...args); }
-export async function deleteDoc(...args) { await ready(); return firebase.deleteDoc(...args); }
+
+function ready(db = defaultDb, target = null) {
+  // No bloquear operaciones de colecciones fuera de fin_* (p.ej. caja POS, inventario, cotizaciones)
+  // con la migración heredada de colecciones raíz fin_*.
+  if (target && !isFinanceCollectionTarget(target)) {
+    return Promise.resolve();
+  }
+  const tenant = getAppId();
+  return ensureFinanceMigration(db, tenant).catch(err => {
+    console.warn('Migración financiera omitida o pendiente:', err?.message || err);
+  });
+}
+export async function getDoc(ref, ...args) { await ready(defaultDb, ref); return firebase.getDoc(ref, ...args); }
+export async function getDocs(q, ...args) { await ready(defaultDb, q); return firebase.getDocs(q, ...args); }
+export async function addDoc(ref, ...args) { await ready(defaultDb, ref); return firebase.addDoc(ref, ...args); }
+export async function setDoc(ref, ...args) { await ready(defaultDb, ref); return firebase.setDoc(ref, ...args); }
+export async function updateDoc(ref, ...args) { await ready(defaultDb, ref); return firebase.updateDoc(ref, ...args); }
+export async function deleteDoc(ref, ...args) { await ready(defaultDb, ref); return firebase.deleteDoc(ref, ...args); }
 export async function runTransaction(db, ...args) { await ready(db); return firebase.runTransaction(db, ...args); }

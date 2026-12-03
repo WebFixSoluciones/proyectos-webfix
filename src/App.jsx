@@ -332,16 +332,19 @@ export default function App() {
 
   // Mapear rawProducts de inventario a globalProducts financieros con soporte reactivo de categorias y marcas
   useEffect(() => {
+    const sortedRaw = [...rawProducts].sort((a, b) => {
+      const aActive = a?.status !== 'INACTIVE' && a?.showInSales !== false ? 1 : 0;
+      const bActive = b?.status !== 'INACTIVE' && b?.showInSales !== false ? 1 : 0;
+      if (bActive !== aActive) return bActive - aActive;
+      const aTime = a?.updatedAt?.toMillis?.() ?? new Date(a?.updatedAt || 0).getTime() ?? 0;
+      const bTime = b?.updatedAt?.toMillis?.() ?? new Date(b?.updatedAt || 0).getTime() ?? 0;
+      return bTime - aTime;
+    });
     const seenIds = new Set();
-    const seenSkus = new Set();
-    const uniqueRaw = rawProducts.filter(p => {
+    const uniqueRaw = sortedRaw.filter(p => {
       if (!p || !p.id) return false;
-      const skuKey = p.sku ? p.sku.trim().toUpperCase() : '';
       if (seenIds.has(p.id)) return false;
-      if (skuKey && seenSkus.has(skuKey)) return false;
-
       seenIds.add(p.id);
-      if (skuKey) seenSkus.add(skuKey);
       return true;
     });
 
