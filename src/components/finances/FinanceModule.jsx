@@ -27,7 +27,6 @@ import PosView from './PosView';
 import TransactionForm from './TransactionForm';
 import PurchaseForm from './PurchaseForm';
 import ComprasGastosView from './ComprasGastosView';
-import ComprasSriView from './ComprasSriView';
 import GastosCreditosModule from './GastosCreditosModule';
 import DiscountsPromotionsView from './DiscountsPromotionsView';
 import MovimientosView from './MovimientosView';
@@ -174,7 +173,7 @@ export default function FinanceModule({
           setEditingTx({ type: 'egreso' });
           setShowPurchaseMethodSelect(true);
         } else {
-          setActiveTab(initialSubTab);
+          setActiveTab(subStr === 'compras_sri' ? 'compras_resumen' : initialSubTab);
         }
       } else if (mode === 'contabilidad') {
         setActiveTab(initialSubTab);
@@ -400,7 +399,6 @@ export default function FinanceModule({
     if (mode === 'compras') {
       return [
         { id: 'compras_resumen', label: 'Historial de Compras', icon: ShoppingBag },
-        { id: 'compras_sri', label: 'XML de Compras Recibidas', icon: FileText },
         { id: 'compras_nc', label: 'NC Recibidas', icon: FileText },
         { id: 'compras_nd', label: 'ND Recibidas', icon: FileText },
         { id: 'compras_retencion', label: 'Retenciones de Compras', icon: Percent }
@@ -668,9 +666,6 @@ export default function FinanceModule({
                 )
               )}
 
-              {activeTab === 'compras_sri' && (
-                <ComprasSriView transactions={transactions} showToast={showToast} db={db} appId={appId} onReviewPurchase={reviewPurchase} />
-              )}
               {activeTab === 'compras_nc' && (
                 <TransactionsView transactions={transactions} thirdParties={thirdParties} showToast={showToast} db={db} storage={storage} appId={appId} onOpenForm={handleOpenFormModal} forcedDocType="nota_credito" forcedType="egreso" />
               )}

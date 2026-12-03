@@ -241,7 +241,10 @@ export default function App() {
     }
   }, [planId, plansList, tenantInfo?.serviceSubscriptions]);
   const [ventasInitialSubTab, setVentasInitialSubTab] = useState(() => localStorage.getItem('ventasInitialSubTab') || 'resumen_ventas');
-  const [comprasInitialSubTab, setComprasInitialSubTab] = useState(() => localStorage.getItem('comprasInitialSubTab') || 'compras_resumen');
+  const [comprasInitialSubTab, setComprasInitialSubTab] = useState(() => {
+    const saved = localStorage.getItem('comprasInitialSubTab');
+    return saved && saved !== 'compras_sri' ? saved : 'compras_resumen';
+  });
   const [contabilidadInitialSubTab, setContabilidadInitialSubTab] = useState(() => {
     const saved = localStorage.getItem('contabilidadInitialSubTab');
     return saved && saved !== 'dashboard' ? saved : 'resumen_financiero';
