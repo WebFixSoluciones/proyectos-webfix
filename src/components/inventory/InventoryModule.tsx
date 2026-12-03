@@ -5,9 +5,10 @@ import { UiButton, UiInput, UiSelect, UiTable, UiTableHeader, UiTableRow, UiTabl
 import { useState, useEffect, useMemo } from 'react';
 import { 
   Package, Plus, Search, Tag, BarChart3, 
-  ArrowRightLeft, Settings, Database, RefreshCw, 
+  ArrowRightLeft, Settings, RefreshCw, 
   Trash2, Briefcase, PlusCircle, CheckCircle, ShieldAlert,
-  SlidersHorizontal, Layers, Award, Edit2, X, Box, ArrowRight, ScanBarcode
+  SlidersHorizontal, Layers, Award, Edit2, X, Box, ArrowRight, ScanBarcode,
+  Download, Calendar, ArrowUpRight, ArrowDownRight, Filter
 } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import ProductCreationForm from './ProductCreationForm';
@@ -26,6 +27,14 @@ import { fetchUnifiedWarehouses } from '../../modules/warehouse/infrastructure/W
 import { productRepository } from '../../modules/inventory/repositories/ProductRepository';
 import { categoryBrandRepository } from '../../modules/inventory/repositories/CategoryBrandRepository';
 import { kardexRepository } from '../../modules/inventory/repositories/KardexRepository';
+import {
+  KARDEX_TYPE_META,
+  filterKardexEntries,
+  formatKardexReference,
+  matchProductsByQuery,
+  summarizeKardexEntries,
+  toLocalDateKey
+} from '../../utils/kardexHelpers';
 import { Product } from '../../modules/inventory/domain/schemas/product.schema';
 import { Category, Brand } from '../../modules/inventory/domain/schemas/category-brand.schema';
 import { KardexTransaction } from '../../modules/inventory/domain/schemas/kardex-transfer.schema';
@@ -73,10 +82,19 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
   const [selectedType, setSelectedType] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
 
-  // Kardex tab states
+  // Kardex tab states (vista inicial global + buscador predictivo con indicio + filtros completos)
   const [kardexProductId, setKardexProductId] = useState('');
-  const [kardexBranchId, setKardexBranchId] = useState(BRANCHES[0].id);
+  const [kardexProductQuery, setKardexProductQuery] = useState('');
+  const [showKardexSuggestions, setShowKardexSuggestions] = useState(false);
+  const [kardexBranchId, setKardexBranchId] = useState('all');
+  const [kardexTypeFilter, setKardexTypeFilter] = useState('all');
+  const [kardexDirection, setKardexDirection] = useState<'all' | 'entries' | 'exits'>('all');
+  const [kardexDateFrom, setKardexDateFrom] = useState('');
+  const [kardexDateTo, setKardexDateTo] = useState('');
+  const [kardexRefSearch, setKardexRefSearch] = useState('');
   const [kardexHistory, setKardexHistory] = useState<KardexTransaction[]>([]);
+  const [kardexLoading, setKardexLoading] = useState(false);
+  const [kardexError, setKardexError] = useState('');
   
   // History tab lists
   const [transfers, setTransfers] = useState<any[]>([]);
@@ -218,22 +236,170 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
     }
   }
 
-  // Load Kardex history when product or branch changes
+  // Load Kardex history automatically when entering Kardex tab or switching product
   useEffect(() => {
-    if (activeTab === 'kardex' && kardexProductId) {
+    if (activeTab === 'kardex') {
       loadKardexHistory();
     }
-  }, [kardexProductId, kardexBranchId, activeTab]);
+  }, [kardexProductId, activeTab]);
 
-  async function loadKardexHistory() {
+  async function loadKardexHistory(refreshCatalog = false) {
+    setKardexLoading(true);
+    setKardexError('');
     try {
-      const history = await kardexRepository.getHistory(kardexProductId, kardexBranchId);
-      // Ordenar por fecha cronológica (el repo devuelve desc)
+      const [history, refreshedProducts] = await Promise.all([
+        kardexProductId
+          ? kardexRepository.getHistory(kardexProductId, 'all')
+          : kardexRepository.getAllRecent('all', 500),
+        refreshCatalog || products.length === 0
+          ? productRepository.findAll().catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (Array.isArray(refreshedProducts) && refreshedProducts.length > 0) {
+        const uniqueMap = new Map<string, Product>();
+        for (const prod of refreshedProducts) {
+          if (prod?.id) uniqueMap.set(prod.id, prod);
+        }
+        setProducts(Array.from(uniqueMap.values()));
+      }
       setKardexHistory(history);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      console.error('Error cargando Kardex:', err);
+      setKardexError(err?.message || 'No se pudieron cargar los movimientos del Kardex.');
+    } finally {
+      setKardexLoading(false);
     }
   }
+
+  const productByIdMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      if (p?.id) map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
+
+  const branchNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of BRANCHES) {
+      if (b?.id) map.set(b.id, b.name);
+    }
+    map.set('sucursal-central-uuid', map.get('sucursal-central-uuid') || 'Bodega Central');
+    map.set('bodega-bodega-central-principal', 'Bodega Central');
+    return map;
+  }, [BRANCHES]);
+
+  const selectedKardexProduct = useMemo(
+    () => (kardexProductId ? productByIdMap.get(kardexProductId) || null : null),
+    [kardexProductId, productByIdMap]
+  );
+
+  const kardexProductSuggestions = useMemo(
+    () => matchProductsByQuery(products, kardexProductQuery, 12),
+    [products, kardexProductQuery]
+  );
+
+  const filteredKardexHistory = useMemo(
+    () =>
+      filterKardexEntries(
+        kardexHistory,
+        {
+          productId: kardexProductId,
+          productQuery: kardexProductId ? '' : kardexProductQuery,
+          branchId: kardexBranchId,
+          type: kardexTypeFilter,
+          direction: kardexDirection,
+          dateFrom: kardexDateFrom,
+          dateTo: kardexDateTo,
+          referenceQuery: kardexRefSearch
+        },
+        productByIdMap
+      ),
+    [
+      kardexHistory,
+      kardexProductId,
+      kardexProductQuery,
+      kardexBranchId,
+      kardexTypeFilter,
+      kardexDirection,
+      kardexDateFrom,
+      kardexDateTo,
+      kardexRefSearch,
+      productByIdMap
+    ]
+  );
+
+  const kardexSummary = useMemo(
+    () => summarizeKardexEntries(filteredKardexHistory, selectedKardexProduct),
+    [filteredKardexHistory, selectedKardexProduct]
+  );
+
+  const applyKardexDatePreset = (preset: 'today' | '7d' | 'month' | 'all') => {
+    const now = new Date();
+    const todayKey = toLocalDateKey(now);
+    if (preset === 'today') {
+      setKardexDateFrom(todayKey);
+      setKardexDateTo(todayKey);
+    } else if (preset === '7d') {
+      const past = new Date(now);
+      past.setDate(past.getDate() - 6);
+      setKardexDateFrom(toLocalDateKey(past));
+      setKardexDateTo(todayKey);
+    } else if (preset === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setKardexDateFrom(toLocalDateKey(start));
+      setKardexDateTo(todayKey);
+    } else {
+      setKardexDateFrom('');
+      setKardexDateTo('');
+    }
+  };
+
+  const resetKardexFilters = () => {
+    setKardexProductId('');
+    setKardexProductQuery('');
+    setKardexBranchId('all');
+    setKardexTypeFilter('all');
+    setKardexDirection('all');
+    setKardexDateFrom('');
+    setKardexDateTo('');
+    setKardexRefSearch('');
+  };
+
+  const handleExportKardexCsv = () => {
+    if (!filteredKardexHistory.length) {
+      showToast?.('No hay movimientos para exportar con los filtros actuales.', 'info');
+      return;
+    }
+    const headers = ['Fecha', 'Producto', 'SKU', 'Bodega', 'Operacion', 'Referencia', 'Cantidad', 'CostoUnitario', 'Total', 'SaldoCantidad', 'SaldoCostoPromedio'];
+    const escapeCsv = (val: any) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredKardexHistory.map((tx: any) => {
+      const prod = productByIdMap.get(tx.productId);
+      const meta = (KARDEX_TYPE_META as any)[tx.type];
+      return [
+        tx.date instanceof Date ? tx.date.toLocaleString('es-EC') : '',
+        prod?.name || tx.productId,
+        prod?.sku || '',
+        branchNameById.get(tx.branchId) || tx.branchId,
+        meta?.label || tx.type,
+        formatKardexReference(tx.referenceId),
+        tx.quantity,
+        Number(tx.unitCost || 0).toFixed(4),
+        Number(tx.totalCost || 0).toFixed(2),
+        tx.balanceQuantity ?? 0,
+        Number(tx.balanceAverageCost || 0).toFixed(4)
+      ].map(escapeCsv).join(',');
+    });
+    const csv = ['\uFEFF' + headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kardex_${selectedKardexProduct?.sku || 'general'}_${toLocalDateKey(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast?.(`Kardex exportado (${filteredKardexHistory.length} movimientos).`, 'success');
+  };
 
   // Load Transfers history
   useEffect(() => {
@@ -720,137 +886,430 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
 
         {/* --- TAB: KARDEX --- */}
         {activeTab === 'kardex' && (
-          <UiBox {...{"className":"w-full h-full flex flex-col space-y-6 animate-in fade-in duration-300"}}>
+          <div className="w-full h-full flex flex-col space-y-5 animate-in fade-in duration-300">
+            {/* Barra de búsqueda predictiva (con indicio) + filtros de consulta */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E3E3E3] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#EFEFEF]">
+                <div className="flex items-center gap-2">
+                  <Filter size={15} className="text-[#0B996F]" />
+                  <h3 className="text-sm font-bold text-[#1B1B1B]">
+                    {selectedKardexProduct
+                      ? `Kardex de ${selectedKardexProduct.name}`
+                      : 'Kardex General de Movimientos'}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#F4F4F5] text-[#474747] border border-[#E3E3E3]">
+                    {filteredKardexHistory.length} mov.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <UiButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={kardexLoading}
+                    onClick={() => loadKardexHistory(true)}
+                  >
+                    <RefreshCw size={13} className={kardexLoading ? 'animate-spin' : ''} />
+                    <span>Actualizar</span>
+                  </UiButton>
+                  <UiButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleExportKardexCsv}
+                  >
+                    <Download size={13} />
+                    <span>Exportar CSV</span>
+                  </UiButton>
+                </div>
+              </div>
 
+              {/* Fila 1: Buscador predictivo con indicio (sin select gigante) + Bodega + Tipo */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-5 relative">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#696969] mb-1">
+                    Producto (búsqueda predictiva)
+                  </label>
+                  <div className="relative">
+                    <UiInput
+                      value={kardexProductQuery}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setKardexProductQuery(val);
+                        if (kardexProductId) setKardexProductId('');
+                        setShowKardexSuggestions(true);
+                      }}
+                      onFocus={() => setShowKardexSuggestions(true)}
+                      onBlur={() => setTimeout(() => setShowKardexSuggestions(false), 180)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && kardexProductSuggestions.length > 0 && !kardexProductId) {
+                          e.preventDefault();
+                          const first = kardexProductSuggestions[0];
+                          setKardexProductId(first.id || '');
+                          setKardexProductQuery(`${first.name} (${first.sku || ''})`);
+                          setShowKardexSuggestions(false);
+                        } else if (e.key === 'Escape') {
+                          setShowKardexSuggestions(false);
+                        }
+                      }}
+                      placeholder="Escribe nombre, SKU o código de barras…"
+                      iconPrefix={<Search size={14} className="text-[#696969]" />}
+                      size="2"
+                      color="gray"
+                      className="w-full"
+                    />
+                    {(kardexProductId || kardexProductQuery) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKardexProductId('');
+                          setKardexProductQuery('');
+                          setShowKardexSuggestions(false);
+                        }}
+                        title="Ver todos los productos"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#696969] hover:text-[#1B1B1B] cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
 
-            {/* Selector de Producto */}
-            <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"p-5 grid grid-cols-1 md:grid-cols-2 gap-4"}, {}, {"style":{"backgroundColor":"var(--gray-2)"}})}>
-              <UiBox>
-                <UiLabel {...{"size":"1","weight":"bold","color":"gray","className":"block mb-1"}}>Seleccionar Producto Físico</UiLabel>
-                <UiSelect
-                  value={kardexProductId}
-                  onChange={(e) => setKardexProductId(e.target.value)}
-                  {...mergeThemeProps({"size":"2","className":"w-full cursor-pointer"}, {}, {"color":"gray"})}
-                >
-                  <option value="" {...{"style":{"color":"var(--gray-12)"}}}>-- Selecciona un producto --</option>
-                  {products.filter(p => p.type !== 'SERVICE').map(p => (
-                    <option key={p.id} value={p.id} {...{"style":{"color":"var(--gray-12)"}}}>{p.name} (SKU: {p.sku})</option>
-                  ))}
-                </UiSelect>
-              </UiBox>
-
-              <UiBox>
-                <UiLabel {...{"size":"1","weight":"bold","color":"gray","className":"block mb-1"}}>Sucursal / Bodega</UiLabel>
-                <UiSelect
-                  value={kardexBranchId}
-                  onChange={(e) => setKardexBranchId(e.target.value)}
-                  {...mergeThemeProps({"size":"2","className":"w-full cursor-pointer"}, {}, {"color":"gray"})}
-                >
-                  {BRANCHES.map(b => (
-                    <option key={b.id} value={b.id} {...{"style":{"color":"var(--gray-12)"}}}>{b.name}</option>
-                  ))}
-                </UiSelect>
-              </UiBox>
-            </UiBox>
-
-            {kardexProductId ? (
-              <UiBox {...{"className":"space-y-6"}}>
-                {/* Summary Cards */}
-                <UiBox {...{"className":"grid grid-cols-1 md:grid-cols-3 gap-6"}}>
-                  {/* Stock Actual Card */}
-                  <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"p-5"}, {}, {"style":{"backgroundColor":"var(--green-3)"}})}>
-                    <UiText {...{"size":"1","weight":"bold","color":"green","className":"block mb-1"}}>Saldo Actual</UiText>
-                    <UiBox {...{"className":"flex items-baseline gap-2"}}>
-                      <UiText {...mergeThemeProps({"size":"6","weight":"bold"}, {}, {"color":"gray","highContrast":true})}>
-                        {kardexHistory[0]?.balanceQuantity ?? 0}
-                      </UiText>
-                      <UiText {...{"size":"1","color":"gray","weight":"bold"}}>unidades</UiText>
-                    </UiBox>
-                  </UiBox>
-
-                  {/* Costo Promedio Card */}
-                  <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"p-5"}, {}, {"style":{"backgroundColor":"var(--blue-3)"}})}>
-                    <UiText {...{"size":"1","weight":"bold","color":"blue","className":"block mb-1"}}>Costo Promedio Ponderado</UiText>
-                    <UiBox {...{"className":"flex items-baseline gap-2"}}>
-                      <UiText {...mergeThemeProps({"size":"6","weight":"bold"}, {}, {"color":"gray","highContrast":true})}>
-                        ${(kardexHistory[0]?.balanceAverageCost ?? 0).toFixed(2)}
-                      </UiText>
-                    </UiBox>
-                  </UiBox>
-
-                  {/* Valorización Card */}
-                  <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"p-5"}, {}, {"style":{"backgroundColor":"var(--purple-3)"}})}>
-                    <UiText {...{"size":"1","weight":"bold","color":"purple","className":"block mb-1"}}>Valor Total del Inventario</UiText>
-                    <UiBox {...{"className":"flex items-baseline gap-2"}}>
-                      <UiText {...mergeThemeProps({"size":"6","weight":"bold"}, {}, {"color":"gray","highContrast":true})}>
-                        ${((kardexHistory[0]?.balanceQuantity ?? 0) * (kardexHistory[0]?.balanceAverageCost ?? 0)).toFixed(2)}
-                      </UiText>
-                    </UiBox>
-                  </UiBox>
-                </UiBox>
-
-                {/* Kardex Transactions Table */}
-                <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"overflow-hidden"}, {}, {"style":{"backgroundColor":"var(--color-panel-solid)"}})}>
-                  <UiBox {...{"className":"overflow-x-auto custom-scrollbar"}}>
-                    <UiTable {...{"className":"w-full text-left whitespace-nowrap"}}>
-                      <UiTableHeader {...mergeThemeProps({}, {}, {"style":{"backgroundColor":"var(--gray-2)","color":"var(--gray-12)"}})}>
-                        <UiTableRow>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Fecha</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Tipo Operación</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Referencia Doc</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Cantidad Movimiento</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Costo Operación</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Total Operación</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Saldo Cantidad</UiTableHead>
-                          <UiTableHead {...{"className":"px-6 py-3.5"}}>Saldo Costo Prom.</UiTableHead>
-                        </UiTableRow>
-                      </UiTableHeader>
-                      <UiTableBody {...mergeThemeProps({}, {}, {})}>
-                        {kardexHistory.length === 0 ? (
-                          <UiTableRow>
-                            <UiTableCell colSpan={8} {...{"style":{"color":"var(--gray-11)"},"className":"px-6 py-8 text-center"}}>No hay movimientos registrados para este producto en la sucursal seleccionada.</UiTableCell>
-                          </UiTableRow>
+                    {/* Dropdown predictivo con indicio */}
+                    {showKardexSuggestions && !kardexProductId && (
+                      <div className="absolute z-30 left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto bg-white border border-[#E3E3E3] rounded-xl shadow-lg divide-y divide-[#EFEFEF]">
+                        {kardexProductSuggestions.length === 0 ? (
+                          <div className="px-3.5 py-3 text-xs text-[#696969]">
+                            No se encontraron productos físicos con "{kardexProductQuery}".
+                          </div>
                         ) : (
-                          kardexHistory.map(tx => {
-                            const isEntry = tx.quantity > 0;
-                            return (
-                              <UiTableRow key={tx.id} {...mergeThemeProps({}, {}, {})}>
-                                <UiTableCell {...{"style":{"color":"var(--gray-11)"},"className":"px-6 py-3.5"}}>{new Date(tx.date as any).toLocaleString('es-ES')}</UiTableCell>
-                                <UiTableCell {...{"className":"px-6 py-3.5"}}>
-                                  {tx.type === 'PURCHASE_RECEIPT' && <UiText {...{"size":"1","weight":"bold","color":"green","className":"px-2 py-0.5"}}>Ingreso / Compra</UiText>}
-                                  {tx.type === 'CUSTOMER_RETURN' && <UiText {...{"size":"1","weight":"bold","color":"green","className":"px-2 py-0.5"}}>Devolución Cliente</UiText>}
-                                  {tx.type === 'POSITIVE_ADJUSTMENT' && <UiText {...{"size":"1","weight":"bold","color":"teal","className":"px-2 py-0.5"}}>Ajuste Positivo</UiText>}
-                                  {tx.type === 'SALE' && <UiText {...{"size":"1","weight":"bold","color":"red","className":"px-2 py-0.5"}}>Egreso / Venta</UiText>}
-                                  {tx.type === 'TRANSFER_IN' && <UiText {...{"size":"1","weight":"bold","color":"blue","className":"px-2 py-0.5"}}>Ingreso por Traslado</UiText>}
-                                  {tx.type === 'TRANSFER_OUT' && <UiText {...{"size":"1","weight":"bold","color":"purple","className":"px-2 py-0.5"}}>Salida por Traslado</UiText>}
-                                  {tx.type === 'NEGATIVE_ADJUSTMENT' && <UiText {...{"size":"1","weight":"bold","color":"amber","className":"px-2 py-0.5"}}>Ajuste Negativo</UiText>}
-                                  {tx.type === 'SHRINKAGE' && <UiText {...{"size":"1","weight":"bold","color":"orange","className":"px-2 py-0.5"}}>Mermas / Pérdida</UiText>}
-                                  {tx.type === 'MASSIVE_ZERO' && <UiText {...{"size":"1","weight":"bold","color":"red","className":"px-2 py-0.5"}}>Cero Inventario</UiText>}
-                                </UiTableCell>
-                                <UiTableCell {...{"style":{"fontFamily":"var(--code-font-family)","color":"var(--gray-11)"},"className":"px-6 py-3.5"}}>{tx.referenceId}</UiTableCell>
-                                <UiTableCell {...mergeThemeProps({"className":"px-6 py-3.5"}, {}, (isEntry ? {"style":{"color":"var(--green-11)"}} : {"style":{"color":"var(--red-11)"}}))}>
-                                  {isEntry ? `+${tx.quantity}` : tx.quantity}
-                                </UiTableCell>
-                                <UiTableCell {...{"style":{"fontFamily":"var(--code-font-family)"},"className":"px-6 py-3.5"}}>${(Number(tx.unitCost ?? 0)).toFixed(2)}</UiTableCell>
-                                <UiTableCell {...{"style":{"fontFamily":"var(--code-font-family)"},"className":"px-6 py-3.5"}}>${(Number(tx.totalCost ?? 0)).toFixed(2)}</UiTableCell>
-                                <UiTableCell {...{"className":"px-6 py-3.5"}}>{tx.balanceQuantity ?? 0}</UiTableCell>
-                                <UiTableCell {...{"style":{"color":"var(--blue-12)"},"className":"px-6 py-3.5"}}>${(Number(tx.balanceAverageCost ?? 0)).toFixed(2)}</UiTableCell>
-                              </UiTableRow>
-                            );
-                          })
+                          kardexProductSuggestions.map((p: any) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setKardexProductId(p.id);
+                                setKardexProductQuery(`${p.name} (${p.sku || p.id})`);
+                                setShowKardexSuggestions(false);
+                              }}
+                              className="w-full text-left px-3.5 py-2.5 hover:bg-[#F0FDF4] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-[#1B1B1B] truncate">{p.name}</div>
+                                <div className="text-[11px] font-mono text-[#696969] truncate">
+                                  SKU: {p.sku || 'S/N'}{p.codigoBarras ? ` · Barras: ${p.codigoBarras}` : ''}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-xs font-mono font-bold text-[#004227]">
+                                  {Number(stocks[p.id] ?? p.stock ?? 0)} u.
+                                </div>
+                                <div className="text-[10px] font-mono text-[#696969]">
+                                  Costo ${Number(p.baseCost ?? p.cost ?? 0).toFixed(2)}
+                                </div>
+                              </div>
+                            </button>
+                          ))
                         )}
-                      </UiTableBody>
-                    </UiTable>
-                  </UiBox>
-                </UiBox>
-              </UiBox>
-            ) : (
-              <UiCard {...mergeThemeProps({"className":"flex flex-col items-center justify-center p-8 text-center"}, {}, {"style":{"backgroundColor":"var(--color-panel-solid)"}})}>
-                <Database size={32} {...mergeThemeProps({"className":"mb-4"}, {}, {"style":{"color":"var(--green-11)"}})} />
-                <UiText as="p" {...{"color":"gray"}}>Selecciona un producto físico para ver su Kardex de transacciones.</UiText>
-              </UiCard>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#696969] mb-1">
+                    Sucursal / Bodega
+                  </label>
+                  <UiSelect
+                    value={kardexBranchId}
+                    onChange={(e) => setKardexBranchId(e.target.value)}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer"
+                  >
+                    <option value="all">Todas las bodegas</option>
+                    {BRANCHES.map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </UiSelect>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#696969] mb-1">
+                    Tipo de operación
+                  </label>
+                  <UiSelect
+                    value={kardexTypeFilter}
+                    onChange={(e) => setKardexTypeFilter(e.target.value)}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer"
+                  >
+                    <option value="all">Todas las operaciones</option>
+                    <option value="PURCHASE_RECEIPT">Compras / Ingresos</option>
+                    <option value="SALE">Ventas / Egresos</option>
+                    <option value="TRANSFERS">Traslados (Entrada/Salida)</option>
+                    <option value="ADJUSTMENTS">Ajustes y Mermas</option>
+                    <option value="CUSTOMER_RETURN">Devoluciones Cliente</option>
+                  </UiSelect>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#696969] mb-1">
+                    Documento / Referencia
+                  </label>
+                  <UiInput
+                    value={kardexRefSearch}
+                    onChange={(e) => setKardexRefSearch(e.target.value)}
+                    placeholder="Factura, compra…"
+                    size="2"
+                    color="gray"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              {/* Fila 2: Dirección + Fechas Desde/Hasta + Presets rápidos */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-[#EFEFEF]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'all', label: 'Todos' },
+                    { id: 'entries', label: 'Entradas (+)' },
+                    { id: 'exits', label: 'Salidas (-)' }
+                  ].map(dir => (
+                    <button
+                      key={dir.id}
+                      type="button"
+                      onClick={() => setKardexDirection(dir.id as any)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        kardexDirection === dir.id
+                          ? 'bg-[#E8FEDF] text-[#004227] border-[#B3F4CB]'
+                          : 'bg-white text-[#474747] border-[#E3E3E3] hover:bg-[#FAFAFA]'
+                      }`}
+                    >
+                      {dir.label}
+                    </button>
+                  ))}
+
+                  {selectedKardexProduct && (
+                    <span className="inline-flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-full text-xs font-bold bg-[#E8FEDF] text-[#004227] border border-[#B3F4CB]">
+                      <Package size={12} />
+                      <span>{selectedKardexProduct.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => { setKardexProductId(''); setKardexProductQuery(''); }}
+                        className="hover:text-[#1B1B1B] cursor-pointer"
+                        title="Quitar filtro de producto"
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <Calendar size={13} className="text-[#696969]" />
+                    <input
+                      type="date"
+                      value={kardexDateFrom}
+                      onChange={(e) => setKardexDateFrom(e.target.value)}
+                      aria-label="Fecha desde"
+                      className="h-8 px-2 rounded-lg border border-[#E3E3E3] bg-white text-xs text-[#1B1B1B]"
+                    />
+                    <span className="text-[#696969]">a</span>
+                    <input
+                      type="date"
+                      value={kardexDateTo}
+                      onChange={(e) => setKardexDateTo(e.target.value)}
+                      aria-label="Fecha hasta"
+                      className="h-8 px-2 rounded-lg border border-[#E3E3E3] bg-white text-xs text-[#1B1B1B]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => applyKardexDatePreset('today')} className="px-2 py-1 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] hover:bg-[#E8FEDF] hover:border-[#B3F4CB] text-[11px] font-semibold text-[#1B1B1B] cursor-pointer">Hoy</button>
+                    <button type="button" onClick={() => applyKardexDatePreset('7d')} className="px-2 py-1 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] hover:bg-[#E8FEDF] hover:border-[#B3F4CB] text-[11px] font-semibold text-[#1B1B1B] cursor-pointer">7 días</button>
+                    <button type="button" onClick={() => applyKardexDatePreset('month')} className="px-2 py-1 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] hover:bg-[#E8FEDF] hover:border-[#B3F4CB] text-[11px] font-semibold text-[#1B1B1B] cursor-pointer">Mes</button>
+                    <button type="button" onClick={() => applyKardexDatePreset('all')} className="px-2 py-1 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] hover:bg-[#E8FEDF] hover:border-[#B3F4CB] text-[11px] font-semibold text-[#1B1B1B] cursor-pointer">Todo</button>
+                    {(kardexProductId || kardexProductQuery || kardexBranchId !== 'all' || kardexTypeFilter !== 'all' || kardexDirection !== 'all' || kardexDateFrom || kardexDateTo || kardexRefSearch) && (
+                      <button type="button" onClick={resetKardexFilters} className="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#851B40] hover:underline cursor-pointer">
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {kardexError && (
+              <div className="p-3.5 rounded-xl bg-[#FFF0F5] border border-[#FBC6D9] text-xs font-semibold text-[#851B40]">
+                {kardexError}
+              </div>
             )}
-          </UiBox>
+
+            {/* Tarjetas KPI */}
+            {selectedKardexProduct ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#B3F4CB]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#004227]">Saldo Actual</div>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-2xl font-extrabold font-mono text-[#1B1B1B]">{kardexSummary.currentBalanceQty}</span>
+                    <span className="text-xs font-semibold text-[#696969]">unidades</span>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#696969]">Costo Promedio</div>
+                  <div className="mt-1 text-2xl font-extrabold font-mono text-[#1B1B1B]">
+                    ${kardexSummary.currentAvgCost.toFixed(2)}
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#696969]">Valorización Total</div>
+                  <div className="mt-1 text-2xl font-extrabold font-mono text-[#004227]">
+                    ${kardexSummary.currentValuation.toFixed(2)}
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#696969]">Flujo del Período</div>
+                  <div className="mt-1.5 flex items-center gap-3 text-xs font-mono font-bold">
+                    <span className="inline-flex items-center gap-0.5 text-[#0B996F]">
+                      <ArrowUpRight size={14} /> +{kardexSummary.entriesQty}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 text-[#D9306B]">
+                      <ArrowDownRight size={14} /> -{kardexSummary.exitsQty}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#696969]">Movimientos</div>
+                  <div className="mt-1 text-2xl font-extrabold font-mono text-[#1B1B1B]">{kardexSummary.totalMovements}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F0FDF4] border border-[#B3F4CB]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#004227]">Entradas (Compras/Ingresos)</div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <span className="text-xl font-extrabold font-mono text-[#004227]">+{kardexSummary.entriesQty} u.</span>
+                    <span className="text-xs font-mono font-bold text-[#0B996F]">${kardexSummary.entriesValue.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#FFF0F5] border border-[#FBC6D9]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#851B40]">Salidas (Ventas/Egresos)</div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <span className="text-xl font-extrabold font-mono text-[#851B40]">-{kardexSummary.exitsQty} u.</span>
+                    <span className="text-xs font-mono font-bold text-[#D9306B]">${kardexSummary.exitsValue.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#696969]">Productos con Movimiento</div>
+                  <div className="mt-1 text-2xl font-extrabold font-mono text-[#1B1B1B]">{kardexSummary.distinctProductsCount}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Tabla de Movimientos de Kardex */}
+            <div className="bg-white border border-[#E3E3E3] rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto custom-scrollbar">
+                <UiTable className="w-full text-left whitespace-nowrap text-xs">
+                  <UiTableHeader className="bg-[#FAFAFA] border-b border-[#E3E3E3] text-[#696969] uppercase text-[11px] font-bold">
+                    <UiTableRow>
+                      <UiTableHead className="px-4 py-3">Fecha y Hora</UiTableHead>
+                      {!selectedKardexProduct && <UiTableHead className="px-4 py-3">Producto</UiTableHead>}
+                      <UiTableHead className="px-4 py-3">Bodega</UiTableHead>
+                      <UiTableHead className="px-4 py-3">Operación</UiTableHead>
+                      <UiTableHead className="px-4 py-3">Referencia</UiTableHead>
+                      <UiTableHead className="px-4 py-3 text-right">Movimiento</UiTableHead>
+                      <UiTableHead className="px-4 py-3 text-right">Costo U.</UiTableHead>
+                      <UiTableHead className="px-4 py-3 text-right">Total</UiTableHead>
+                      <UiTableHead className="px-4 py-3 text-right">Saldo Cant.</UiTableHead>
+                      <UiTableHead className="px-4 py-3 text-right">Saldo C. Prom.</UiTableHead>
+                    </UiTableRow>
+                  </UiTableHeader>
+                  <UiTableBody className="divide-y divide-[#EFEFEF]">
+                    {kardexLoading ? (
+                      <UiTableRow>
+                        <UiTableCell colSpan={selectedKardexProduct ? 9 : 10} className="px-6 py-10 text-center text-[#696969]">
+                          Cargando movimientos del Kardex…
+                        </UiTableCell>
+                      </UiTableRow>
+                    ) : filteredKardexHistory.length === 0 ? (
+                      <UiTableRow>
+                        <UiTableCell colSpan={selectedKardexProduct ? 9 : 10} className="px-6 py-10 text-center text-[#696969]">
+                          No hay movimientos de Kardex que coincidan con los filtros seleccionados.
+                        </UiTableCell>
+                      </UiTableRow>
+                    ) : (
+                      filteredKardexHistory.map((tx: any) => {
+                        const isEntry = Number(tx.quantity) > 0;
+                        const prod = productByIdMap.get(tx.productId);
+                        const meta = (KARDEX_TYPE_META as any)[tx.type] || { label: tx.type, tone: 'gray' };
+                        const badgeStyle =
+                          meta.tone === 'green' || meta.tone === 'teal'
+                            ? 'bg-[#E8FEDF] text-[#004227] border-[#B3F4CB]'
+                            : meta.tone === 'red'
+                              ? 'bg-[#FFF0F5] text-[#851B40] border-[#FBC6D9]'
+                              : meta.tone === 'amber' || meta.tone === 'orange'
+                                ? 'bg-[#FCFBE7] text-[#866308] border-[#F0DF8A]'
+                                : 'bg-[#F4F4F5] text-[#474747] border-[#E3E3E3]';
+                        return (
+                          <UiTableRow key={tx.id} className="hover:bg-[#FAFAFA]">
+                            <UiTableCell className="px-4 py-3 font-mono text-[11px] text-[#474747]">
+                              {tx.date instanceof Date && !Number.isNaN(tx.date.getTime())
+                                ? tx.date.toLocaleString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                                : '—'}
+                            </UiTableCell>
+                            {!selectedKardexProduct && (
+                              <UiTableCell className="px-4 py-3 max-w-[220px]">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setKardexProductId(tx.productId);
+                                    setKardexProductQuery(prod ? `${prod.name} (${prod.sku || prod.id})` : tx.productId);
+                                  }}
+                                  className="text-left group cursor-pointer max-w-full"
+                                  title="Ver Kardex detallado de este producto"
+                                >
+                                  <div className="font-bold text-[#1B1B1B] group-hover:text-[#0B996F] truncate">
+                                    {prod?.name || tx.productId}
+                                  </div>
+                                  {prod?.sku && <div className="text-[10px] font-mono text-[#696969]">{prod.sku}</div>}
+                                </button>
+                              </UiTableCell>
+                            )}
+                            <UiTableCell className="px-4 py-3 text-[#474747]">
+                              {branchNameById.get(tx.branchId) || tx.branchId}
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${badgeStyle}`}>
+                                {meta.label}
+                              </span>
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3 font-mono text-[11px] text-[#474747] max-w-[200px] truncate" title={formatKardexReference(tx.referenceId)}>
+                              {formatKardexReference(tx.referenceId)}
+                            </UiTableCell>
+                            <UiTableCell className={`px-4 py-3 text-right font-mono font-bold ${isEntry ? 'text-[#0B996F]' : 'text-[#D9306B]'}`}>
+                              {isEntry ? `+${tx.quantity}` : tx.quantity}
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3 text-right font-mono text-[#1B1B1B]">
+                              ${Number(tx.unitCost ?? 0).toFixed(2)}
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3 text-right font-mono text-[#1B1B1B]">
+                              ${Number(tx.totalCost ?? 0).toFixed(2)}
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3 text-right font-mono font-bold text-[#1B1B1B]">
+                              {tx.balanceQuantity ?? 0}
+                            </UiTableCell>
+                            <UiTableCell className="px-4 py-3 text-right font-mono font-semibold text-[#004227]">
+                              ${Number(tx.balanceAverageCost ?? 0).toFixed(2)}
+                            </UiTableCell>
+                          </UiTableRow>
+                        );
+                      })
+                    )}
+                  </UiTableBody>
+                </UiTable>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* --- TAB: TRANSFERENCIAS --- */}

@@ -20,7 +20,15 @@ export function slugifyWarehouseId(name) {
     .toLowerCase()
     .trim();
 
-  if (!clean || clean === 'bodega central' || clean === 'matriz' || clean === 'central' || clean === 'bodega principal') {
+  if (
+    !clean ||
+    clean === 'bodega central' ||
+    clean.startsWith('bodega central ') ||
+    clean === 'matriz' ||
+    clean === 'central' ||
+    clean === 'bodega principal' ||
+    clean === 'sucursal central'
+  ) {
     return DEFAULT_CENTRAL_BRANCH_ID;
   }
   if (clean === 'sucursal sur' || clean === 'bodega sur') return 'sucursal-sur-uuid';
