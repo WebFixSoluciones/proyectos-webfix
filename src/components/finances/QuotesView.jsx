@@ -20,7 +20,7 @@ import { collection, onSnapshot, doc, getDoc, setDoc, deleteDoc } from 'firebase
 import { getAppId } from '../../firebase';
 import { createThemedPortal } from '../ui/themePortal';
 import { UiText, UiBox, UiHeading, UiLabel } from '../ui/layout';
-import { UiInput, UiSelect, UiTextarea, UiTable, UiTableHeader, UiTableRow, UiTableHead, UiTableBody, UiTableCell } from '../ui/controls';
+import { UiButton, UiInput, UiSelect, UiTextarea, UiTable, UiTableHeader, UiTableRow, UiTableHead, UiTableBody, UiTableCell } from '../ui/controls';
 import { getEcuadorDateString } from '../../services/sriService';
 import { isSellable, normalizeProduct, tracksStock } from '../../services/productModel';
 import { matchProductsByQuery } from '../../utils/kardexHelpers';
@@ -278,6 +278,8 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
   const [companyConfig, setCompanyConfig] = useState(null);
   const [selectedQuoteTx, setSelectedQuoteTx] = useState(null);
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterMonth, setFilterMonth] = useState('all');
+  const [filterYear, setFilterYear] = useState('all');
 
   const todayStr = getEcuadorDateString();
 
@@ -587,21 +589,17 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
     }
   };
 
-  // Estadísticas comerciales
-  const stats = useMemo(() => {
-    let pending = 0;
-    let invoiced = 0;
-    let totalAmount = 0;
+  // Años disponibles en cotizaciones para el selector estándar
+  const availableYears = useMemo(() => {
+    const yrs = new Set([new Date().getFullYear()]);
     for (const q of quotes) {
-      const eff = resolveEffectiveQuoteStatus(q, todayStr);
-      const calcTotal = calculateQuoteSummary(q.items || [], products).total || Number(q.total || 0);
-      totalAmount += calcTotal;
-      if (eff === 'facturado') invoiced += 1;
-      else if (eff !== 'vencido' && eff !== 'rechazado') pending += 1;
+      if (q.date) {
+        const y = Number.parseInt(String(q.date).slice(0, 4), 10);
+        if (Number.isFinite(y) && y > 2000) yrs.add(y);
+      }
     }
-    const conversion = quotes.length > 0 ? Math.round((invoiced / quotes.length) * 100) : 0;
-    return { total: quotes.length, pending, invoiced, conversion, totalAmount };
-  }, [quotes, todayStr, products]);
+    return Array.from(yrs).sort((a, b) => b - a);
+  }, [quotes]);
 
   const filtered = useMemo(() => {
     const qLower = searchTerm.trim().toLowerCase();
@@ -616,9 +614,23 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
         tpName.toLowerCase().includes(qLower) ||
         tpRuc.includes(qLower);
       const matchesStatus = filterStatus === 'all' || effStatus === filterStatus;
-      return matchesSearch && matchesStatus;
+
+      let matchesMonth = true;
+      let matchesYear = true;
+      if (q.date && (filterMonth !== 'all' || filterYear !== 'all')) {
+        const parts = String(q.date).split('-');
+        const y = Number.parseInt(parts[0], 10);
+        const m = Number.parseInt(parts[1], 10) - 1;
+        if (filterMonth !== 'all') matchesMonth = m === Number(filterMonth);
+        if (filterYear !== 'all') matchesYear = y === Number(filterYear);
+      } else if (!q.date && (filterMonth !== 'all' || filterYear !== 'all')) {
+        matchesMonth = false;
+        matchesYear = false;
+      }
+
+      return matchesSearch && matchesStatus && matchesMonth && matchesYear;
     });
-  }, [quotes, thirdParties, searchTerm, filterStatus, todayStr]);
+  }, [quotes, thirdParties, searchTerm, filterStatus, filterMonth, filterYear, todayStr]);
 
   const renderStatusPill = (status) => {
     const map = {
@@ -638,7 +650,17 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
   };
 
   return (
-    <UiBox className="space-y-5">
+    <UiBox className="animate-in fade-in duration-300 space-y-4 pb-8">
+      {/* Encabezado estándar con contador (igual a Historial de Ventas) */}
+      <div className="flex items-center gap-2.5 pb-1">
+        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          Cotizaciones
+        </h1>
+        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/80">
+          {filtered.length}
+        </span>
+      </div>
+
       {/* Alertas de configuración fiscal */}
       {missingFiscalIdentity && (
         <div className="p-4 rounded-2xl border border-red-200 bg-red-50 text-red-800 flex items-start gap-3">
@@ -661,64 +683,31 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
         </div>
       )}
 
-      {/* KPIs Brevo */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
-          <div className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">Cotizaciones</div>
-          <div className="text-2xl font-extrabold text-[#111827] mt-1 tabular-nums">{stats.total}</div>
+      {/* Barra de acciones a la izquierda y filtros a la derecha (estándar Historial de Ventas) */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-white border border-slate-200/90 rounded-2xl">
+        <div className="flex items-center gap-2">
+          <UiButton
+            type="button"
+            variant="primary"
+            size="md"
+            onClick={handleOpenNew}
+            disabled={missingFiscalIdentity}
+          >
+            <Plus size={14} />
+            <span>Nueva Cotización</span>
+          </UiButton>
         </div>
-        <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
-          <div className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">Vigentes / En Gestión</div>
-          <div className="text-2xl font-extrabold text-[#0B996F] mt-1 tabular-nums">{stats.pending}</div>
-        </div>
-        <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
-          <div className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">Convertidas a Venta</div>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-extrabold text-[#004227] tabular-nums">{stats.invoiced}</span>
-            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#E8FEDF] text-[#004227]">
-              {stats.conversion}%
-            </span>
-          </div>
-        </div>
-        <div className="p-4 rounded-2xl bg-white border border-[#E3E3E3]">
-          <div className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider">Volumen Cotizado</div>
-          <div className="text-2xl font-extrabold text-[#111827] mt-1 font-mono tabular-nums">
-            {fmtMoney(stats.totalAmount)}
-          </div>
-        </div>
-      </div>
 
-      {/* Barra de acciones, búsqueda y filtros */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={handleOpenNew}
-          disabled={missingFiscalIdentity}
-          className="h-10 px-4 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer border-none transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          <Plus size={15} />
-          Nueva Cotización
-        </button>
-
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-white border border-[#E3E3E3] focus-within:border-[#0B996F] w-full sm:w-72">
-            <Search size={14} className="text-[#0B996F] shrink-0" />
-            <input
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end flex-1">
+          <div className="w-full sm:w-60">
+            <UiInput
               type="text"
-              placeholder="Buscar por número, cliente o RUC..."
+              placeholder="Buscar cotización o cliente..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full text-xs bg-transparent text-[#111827] placeholder:text-[#9CA3AF] outline-none border-none"
+              iconPrefix={<Search size={14} className="text-slate-400" />}
+              size="2"
             />
-            {searchTerm && (
-              <button
-                type="button"
-                onClick={() => setSearchTerm('')}
-                className="text-[#9CA3AF] hover:text-[#111827] cursor-pointer bg-transparent border-none p-0.5"
-              >
-                <X size={13} />
-              </button>
-            )}
           </div>
 
           <UiSelect
@@ -728,12 +717,38 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
             color="gray"
             className="cursor-pointer"
           >
-            <option value="all">Todos los estados</option>
+            <option value="all">Estado: Todos</option>
             <option value="borrador">Borrador</option>
             <option value="enviado">Enviado</option>
             <option value="aprobado">Aprobado</option>
             <option value="facturado">Facturado</option>
             <option value="vencido">Vencido</option>
+          </UiSelect>
+
+          <UiSelect
+            value={filterMonth}
+            onChange={(e) => setFilterMonth(e.target.value)}
+            size="2"
+            color="gray"
+            className="cursor-pointer"
+          >
+            <option value="all">Mes: Todos</option>
+            {['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'].map((m, i) => (
+              <option key={i} value={i}>{m}</option>
+            ))}
+          </UiSelect>
+
+          <UiSelect
+            value={filterYear}
+            onChange={(e) => setFilterYear(e.target.value)}
+            size="2"
+            color="gray"
+            className="cursor-pointer"
+          >
+            <option value="all">Año: Todos</option>
+            {availableYears.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
           </UiSelect>
         </div>
       </div>
@@ -847,7 +862,7 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
                               <button
                                 type="button"
                                 onClick={() => handlePromote(q, 'factura')}
-                                className="h-8 px-2.5 rounded-lg bg-[#0B996F] hover:bg-[#02835c] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer border-none transition-colors"
+                                className="h-8 px-2.5 rounded-lg bg-[#1B1B1B] hover:bg-[#333333] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer border-none transition-colors"
                                 title="Convertir a Factura Electrónica SRI"
                               >
                                 <ShoppingBag size={12} />
@@ -1260,10 +1275,12 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
                   >
                     Cancelar
                   </button>
-                  <button
+                  <UiButton
                     type="submit"
+                    variant="primary"
+                    size="md"
                     disabled={isSaving}
-                    className="h-10 px-5 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer border-none transition-colors disabled:opacity-50"
+                    className="inline-flex items-center gap-2 cursor-pointer"
                   >
                     {isSaving ? (
                       <>
@@ -1276,7 +1293,7 @@ export default function QuotesView({ products = [], thirdParties = [], showToast
                         Guardar Cotización
                       </>
                     )}
-                  </button>
+                  </UiButton>
                 </div>
               </form>
             </div>
