@@ -9,7 +9,11 @@ import { UiSegmentedTabs } from '../../../components/ui/UiSegmentedTabs.jsx';
 import {
   DISPATCH_STATUS,
   DISPATCH_STATUS_META,
-  matchDispatchLineByBarcode
+  matchDispatchLineByBarcode,
+  resolveSaleClientName,
+  resolveSaleClientRuc,
+  hasPhysicalSaleItems,
+  sanitizeDispatchOrder
 } from '../domain/dispatchModel.js';
 import {
   subscribeDispatches,
@@ -83,15 +87,12 @@ export default function WarehouseDispatchView({
         if (!tx || tx.type !== 'ingreso') return false;
         if (['anulado', 'borrador', 'rechazado', 'no_autorizado', 'devuelto'].includes(tx.sriStatus)) return false;
         if (dispatchSaleIds.has(tx.id)) return false;
-        const hasPhysical = Array.isArray(tx.items) && tx.items.some(
-          (i) => i && i.type !== 'SERVICE' && i.inventoryType !== 'VIRTUAL' && Number(i.quantity || i.cantidad || 0) > 0
-        );
-        if (!hasPhysical) return false;
+        if (!hasPhysicalSaleItems(tx)) return false;
         if (!q) return true;
         return (
           String(tx.documentNumber || '').toLowerCase().includes(q) ||
-          String(tx.thirdPartyName || tx.thirdParty || '').toLowerCase().includes(q) ||
-          String(tx.thirdPartyRuc || '').toLowerCase().includes(q)
+          resolveSaleClientName(tx).toLowerCase().includes(q) ||
+          resolveSaleClientRuc(tx).toLowerCase().includes(q)
         );
       })
       .slice(0, 40);
@@ -99,7 +100,7 @@ export default function WarehouseDispatchView({
 
   const filteredDispatches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return dispatches.filter((d) => {
+    return dispatches.map(sanitizeDispatchOrder).filter((d) => {
       if (statusFilter !== 'ALL' && d.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -360,10 +361,15 @@ export default function WarehouseDispatchView({
                       </div>
                     </td>
                     <td className="py-2.5 px-3">
-                      <div className="font-semibold text-slate-900">{order.clientName}</div>
-                      <div className="text-[11px] font-mono text-slate-500">{order.clientRuc}</div>
+                      <div className="font-semibold text-slate-900">{resolveSaleClientName(order)}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{resolveSaleClientRuc(order)}</div>
                     </td>
-                    <td className="py-2.5 px-3 text-slate-700">{order.branchName || 'Bodega Central'}</td>
+                    <td className="py-2.5 px-3 text-slate-700">
+                      <div>{order.branchName || 'Bodega Central'}</div>
+                      <div className={`text-[10px] font-semibold ${order.stockAlreadyDeducted ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {order.stockAlreadyDeducted ? 'Kardex descontado' : 'Descuenta Kardex al despachar'}
+                      </div>
+                    </td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800">
                       {dispatched} / {ordered} u.
                     </td>
@@ -435,10 +441,11 @@ export default function WarehouseDispatchView({
                 <div key={sale.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 hover:bg-slate-50">
                   <div>
                     <div className="text-xs font-bold text-slate-900">
-                      {sale.documentNumber || sale.id} — {sale.thirdPartyName || sale.thirdParty || 'Consumidor Final'}
+                      {sale.documentNumber || sale.id} — {resolveSaleClientName(sale)}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Fecha: {sale.date || '—'} • Total: ${Number(sale.total || 0).toFixed(2)} • Ítems: {sale.items?.length || 0}
+                      RUC/CI: {resolveSaleClientRuc(sale)} • Fecha: {sale.date || '—'} • Total: ${Number(sale.total || 0).toFixed(2)} • Ítems: {sale.items?.length || 0}
+                      {sale.inventarioRegistrado ? ' • Kardex OK' : ''}
                     </div>
                   </div>
                   <button
@@ -467,10 +474,13 @@ export default function WarehouseDispatchView({
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 truncate">
-                  Despacho {activeOrder.documentNumber} — {activeOrder.clientName}
+                  Despacho {activeOrder.documentNumber} — {resolveSaleClientName(activeOrder)}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Bodega: {activeOrder.branchName} • Estado: {DISPATCH_STATUS_META[activeOrder.status]?.label || activeOrder.status}
+                  Bodega: {activeOrder.branchName} • Estado: {DISPATCH_STATUS_META[activeOrder.status]?.label || activeOrder.status} •{' '}
+                  <span className={activeOrder.stockAlreadyDeducted ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                    {activeOrder.stockAlreadyDeducted ? 'Salida registrada en Kardex' : 'Registrará salida en Kardex al confirmar'}
+                  </span>
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

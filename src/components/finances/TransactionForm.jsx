@@ -36,6 +36,7 @@ import { getAdministrativeSaleIssues } from '../../services/saleValidation';
 import { notifyAuthorizedInvoice } from '../../services/invoiceNotification';
 import SriPreflightGuard from '../../modules/sri/ui/SriPreflightGuard';
 import { ensureDispatchForSale } from '../../modules/warehouse/infrastructure/DispatchRepository';
+import { hasPhysicalSaleItems } from '../../modules/warehouse/domain/dispatchModel';
 import { useAuth } from '../../contexts/AuthContext';
 import { getUserAssignedEmissionPoint, verifySupervisorPin } from '../../modules/rbac/application/rbacService';
 
@@ -1219,6 +1220,21 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
       if (!isDraftSale && (finalTxData.type !== 'ingreso' || isFinalizingNotaVenta)) {
         await registrarInventarioTransaccion(finalTxData);
         finalTxData = { ...finalTxData, inventarioRegistrado: true };
+        // Si es venta con productos físicos, generar automáticamente su orden pendiente en Despacho de Bodega
+        if (finalTxData.type === 'ingreso' && hasPhysicalSaleItems(finalTxData)) {
+          try {
+            const autoOrder = await ensureDispatchForSale(finalTxData, {
+              firestore: db,
+              tenantId: appId,
+              branchId: finalTxData.branchId || 'sucursal-central-uuid',
+              branchName: finalTxData.bodega || 'Bodega Central',
+              createdBy: authUserProfile?.name || usuario?.email || 'Ventas'
+            });
+            finalTxData = { ...finalTxData, dispatchId: autoOrder.id, dispatchStatus: autoOrder.status };
+          } catch (dispErr) {
+            console.warn('No se pudo autogenerar orden de despacho:', dispErr);
+          }
+        }
       }
 
       try {
@@ -1446,7 +1462,26 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
       }, { merge: true });
     }
 
-    const complete = { ...document, inventarioRegistrado: inventoryOk, financialSyncStatus: financeOk ? 'complete' : 'pending' };
+    let autoDispatchPatch = {};
+    if ((document.type === 'ingreso' || !document.type) && ['factura', 'nota_venta'].includes(document.documentType) && hasPhysicalSaleItems(document)) {
+      try {
+        const autoOrder = await ensureDispatchForSale(
+          { ...document, inventarioRegistrado: inventoryOk },
+          {
+            firestore: db,
+            tenantId: appId,
+            branchId: document.branchId || 'sucursal-central-uuid',
+            branchName: document.bodega || 'Bodega Central',
+            createdBy: authUserProfile?.name || usuario?.email || 'Ventas'
+          }
+        );
+        autoDispatchPatch = { dispatchId: autoOrder.id, dispatchStatus: autoOrder.status };
+      } catch (dispErr) {
+        console.warn('No se pudo autogenerar orden de despacho tras autorización SRI:', dispErr);
+      }
+    }
+
+    const complete = { ...document, ...autoDispatchPatch, inventarioRegistrado: inventoryOk, financialSyncStatus: financeOk ? 'complete' : 'pending' };
     setFormData(complete);
     if (warnings.length === 0) {
       showToast('Autorización SRI confirmada y venta registrada en Finanzas.', 'success');

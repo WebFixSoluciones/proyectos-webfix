@@ -1,10 +1,17 @@
 /**
  * Capa de Infraestructura — Repositorio de Despachos Posteriores de Bodega (`inventory_dispatches`).
  * Guarda bajo `artifacts/{appId}/public/data/inventory_dispatches` (ya cubierto por firestore.rules).
+ * Garantiza sanitización anti-Error #31 y sincronización idempotente con el Kardex (`registerTransactionInventory`).
  */
 import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { db, appId } from '../../../firebase.js';
-import { buildDispatchFromSale, applyDispatchQuantities, DISPATCH_STATUS } from '../domain/dispatchModel.js';
+import { registerTransactionInventory } from '../../../services/inventoryLedger.js';
+import {
+  buildDispatchFromSale,
+  applyDispatchQuantities,
+  sanitizeDispatchOrder,
+  DISPATCH_STATUS
+} from '../domain/dispatchModel.js';
 
 function dispatchesCol(firestore = db, tenantId = appId) {
   return collection(firestore, 'artifacts', tenantId, 'public', 'data', 'inventory_dispatches');
@@ -15,7 +22,7 @@ export function subscribeDispatches(onChange, { firestore = db, tenantId = appId
     dispatchesCol(firestore, tenantId),
     (snap) => {
       const list = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
+        .map((d) => sanitizeDispatchOrder({ id: d.id, ...d.data() }))
         .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       onChange(list);
     },
@@ -29,7 +36,7 @@ export function subscribeDispatches(onChange, { firestore = db, tenantId = appId
 export async function fetchDispatches({ firestore = db, tenantId = appId } = {}) {
   const snap = await getDocs(dispatchesCol(firestore, tenantId));
   return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((d) => sanitizeDispatchOrder({ id: d.id, ...d.data() }))
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
@@ -47,7 +54,21 @@ export async function ensureDispatchForSale(sale, options = {}) {
   const ref = doc(dispatchesCol(firestore, tenantId), order.id);
   const existing = await getDoc(ref);
   if (existing.exists()) {
-    return { id: existing.id, ...existing.data(), alreadyExisted: true };
+    const cleanExisting = sanitizeDispatchOrder({ id: existing.id, ...existing.data() });
+    // Auto-reparar si en Firestore quedó guardado un clientName tipo objeto o stockAlreadyDeducted desactualizado
+    const needsRepair =
+      typeof existing.data()?.clientName !== 'string' ||
+      (sale?.inventarioRegistrado && !existing.data()?.stockAlreadyDeducted);
+    if (needsRepair) {
+      const patch = {
+        clientName: cleanExisting.clientName,
+        clientRuc: cleanExisting.clientRuc,
+        ...(sale?.inventarioRegistrado ? { stockAlreadyDeducted: true } : {})
+      };
+      await setDoc(ref, patch, { merge: true }).catch(() => {});
+      return { ...cleanExisting, ...patch, alreadyExisted: true };
+    }
+    return { ...cleanExisting, alreadyExisted: true };
   }
 
   await setDoc(ref, order);
@@ -67,12 +88,32 @@ export async function ensureDispatchForSale(sale, options = {}) {
 }
 
 /**
- * Registra un despacho parcial o total y sincroniza el estado con la transacción de venta.
+ * Registra un despacho parcial o total, garantiza que la salida de Kardex haya sido registrada
+ * (de forma idempotente: nunca descuenta stock dos veces) y sincroniza el estado con la venta.
  */
 export async function recordWarehouseDispatch(dispatchOrder, deltaByLine, meta = {}) {
   const firestore = meta.firestore || db;
   const tenantId = meta.tenantId || appId;
-  const updated = applyDispatchQuantities(dispatchOrder, deltaByLine, meta);
+  let updated = applyDispatchQuantities(dispatchOrder, deltaByLine, meta);
+
+  // Verificar si la venta ya registró su movimiento SALE en Kardex; si no, registrarlo de forma idempotente (nunca duplica)
+  if (updated.saleId && !updated.stockAlreadyDeducted) {
+    try {
+      const txRef = doc(firestore, 'artifacts', tenantId, 'public', 'data', 'finances_transactions', updated.saleId);
+      const txSnap = await getDoc(txRef);
+      if (txSnap.exists()) {
+        const saleDoc = { id: txSnap.id, ...txSnap.data() };
+        if (saleDoc.inventarioRegistrado) {
+          updated = { ...updated, stockAlreadyDeducted: true };
+        } else if (saleDoc.type === 'ingreso' && Array.isArray(saleDoc.items) && saleDoc.items.length > 0) {
+          await registerTransactionInventory(firestore, tenantId, saleDoc);
+          updated = { ...updated, stockAlreadyDeducted: true };
+        }
+      }
+    } catch (kardexErr) {
+      console.warn('No se pudo verificar/registrar Kardex desde despacho:', kardexErr);
+    }
+  }
 
   await setDoc(doc(dispatchesCol(firestore, tenantId), updated.id), updated, { merge: true });
 
@@ -96,17 +137,18 @@ export async function recordWarehouseDispatch(dispatchOrder, deltaByLine, meta =
 }
 
 export async function markDispatchDelivered(dispatchOrder, { by = 'Bodeguero', recipientName = '', recipientId = '', notes = '', firestore = db, tenantId = appId } = {}) {
+  const safeOrder = sanitizeDispatchOrder(dispatchOrder);
   const now = new Date().toISOString();
   const updated = {
-    ...dispatchOrder,
+    ...safeOrder,
     status: DISPATCH_STATUS.ENTREGADO,
-    recipientName: recipientName || dispatchOrder.recipientName || '',
-    recipientId: recipientId || dispatchOrder.recipientId || '',
-    notes: notes || dispatchOrder.notes || '',
+    recipientName: recipientName || safeOrder.recipientName || '',
+    recipientId: recipientId || safeOrder.recipientId || '',
+    notes: notes || safeOrder.notes || '',
     deliveredAt: now,
     updatedAt: now,
     history: [
-      ...(Array.isArray(dispatchOrder.history) ? dispatchOrder.history : []),
+      ...(Array.isArray(safeOrder.history) ? safeOrder.history : []),
       {
         at: now,
         action: DISPATCH_STATUS.ENTREGADO,

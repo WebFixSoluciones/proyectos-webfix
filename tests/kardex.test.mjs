@@ -11,6 +11,13 @@ import {
   toLocalDateKey
 } from '../src/utils/kardexHelpers.js';
 import { slugifyWarehouseId } from '../src/modules/warehouse/domain/warehouseModel.js';
+import {
+  buildDispatchFromSale,
+  sanitizeDispatchOrder,
+  resolveSaleClientName,
+  resolveSaleClientRuc,
+  hasPhysicalSaleItems
+} from '../src/modules/warehouse/domain/dispatchModel.js';
 
 test('normalizeKardexDate converts Firestore Timestamp objects, seconds payloads, Date and ISO strings safely', () => {
   const fromToDate = normalizeKardexDate({ toDate: () => new Date('2026-12-02T15:30:00Z') });
@@ -121,4 +128,52 @@ test('filterKardexEntries, summarizeKardexEntries and central warehouse alias re
   assert.equal(summary.entriesValue, 90);
   assert.equal(summary.exitsValue, 9);
   assert.equal(summary.distinctProductsCount, 2);
+});
+
+test('warehouse dispatch sanitizes thirdParty objects (prevents React Error #31) and excludes services', () => {
+  const thirdPartyObj = {
+    id: 'cli_1',
+    name: 'NIVUSOFTWARE SAS',
+    ruc: '1793231882001',
+    email: 'nivusoftware@gmail.com',
+    guarantorName: '',
+    creditLimit: 500,
+    hasCredit: true,
+    type: 'cliente'
+  };
+
+  const sale = {
+    id: 'tx_100',
+    documentNumber: '001-010-000000255',
+    thirdParty: thirdPartyObj,
+    inventarioRegistrado: true,
+    bodega: 'Bodega Central',
+    items: [
+      { productId: 'p1', name: 'Router WiFi 6', sku: 'RTR-6', type: 'producto', quantity: 2 },
+      { productId: 's1', name: 'Email Starter', sku: 'WF-CE', type: 'servicio', productType: 'SERVICE', quantity: 3 }
+    ]
+  };
+
+  assert.equal(hasPhysicalSaleItems(sale), true);
+  assert.equal(hasPhysicalSaleItems({ items: [sale.items[1]] }), false);
+
+  const order = buildDispatchFromSale(sale);
+  assert.equal(typeof order.clientName, 'string');
+  assert.equal(order.clientName, 'NIVUSOFTWARE SAS');
+  assert.equal(order.clientRuc, '1793231882001');
+  assert.equal(order.stockAlreadyDeducted, true);
+  assert.equal(order.items.length, 1);
+  assert.equal(order.items[0].productId, 'p1');
+
+  // Legacy corrupted Firestore dispatch where clientName was stored as a thirdParty object
+  const repaired = sanitizeDispatchOrder({
+    id: 'disp_legacy',
+    documentNumber: '001-010-000000100',
+    clientName: thirdPartyObj,
+    clientRuc: '',
+    items: []
+  });
+  assert.equal(repaired.clientName, 'NIVUSOFTWARE SAS');
+  assert.equal(resolveSaleClientName(repaired), 'NIVUSOFTWARE SAS');
+  assert.equal(resolveSaleClientRuc({ thirdParty: thirdPartyObj }), '1793231882001');
 });

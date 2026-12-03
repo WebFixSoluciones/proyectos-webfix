@@ -3,6 +3,7 @@
  * Flujo: Venta/Factura -> Orden de Despacho (`PENDIENTE`) -> Picking/Escaneo (`EN_PREPARACION`)
  * -> `DESPACHADO_PARCIAL` -> `DESPACHADO` -> `ENTREGADO`.
  */
+import { tracksStock } from '../../../services/productModel.js';
 
 export const DISPATCH_STATUS = {
   PENDIENTE: 'PENDIENTE',
@@ -22,6 +23,111 @@ export const DISPATCH_STATUS_META = {
   ANULADO: { label: 'Anulado', color: 'red' }
 };
 
+export function toSafeText(value, fallback = '') {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string') return value.trim() || fallback;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'object') {
+    const candidate =
+      value.name ||
+      value.razonSocial ||
+      value.nombreComercial ||
+      value.nombre ||
+      value.email ||
+      value.ruc ||
+      value.id ||
+      '';
+    return typeof candidate === 'string' ? (candidate.trim() || fallback) : fallback;
+  }
+  return fallback;
+}
+
+export function resolveSaleClientName(saleOrOrder) {
+  if (!saleOrOrder || typeof saleOrOrder !== 'object') return 'Consumidor Final';
+  const candidates = [
+    saleOrOrder.clientName,
+    saleOrOrder.clienteNombre,
+    saleOrOrder.thirdPartyName,
+    saleOrOrder.thirdParty?.name,
+    saleOrOrder.thirdParty?.razonSocial,
+    saleOrOrder.thirdParty,
+    saleOrOrder.cliente?.name,
+    saleOrOrder.cliente?.razonSocial,
+    saleOrOrder.cliente
+  ];
+  for (const c of candidates) {
+    const text = toSafeText(c, '');
+    if (text) return text;
+  }
+  return 'Consumidor Final';
+}
+
+export function resolveSaleClientRuc(saleOrOrder) {
+  if (!saleOrOrder || typeof saleOrOrder !== 'object') return '9999999999999';
+  const candidates = [
+    saleOrOrder.clientRuc,
+    saleOrOrder.clienteRuc,
+    saleOrOrder.thirdPartyRuc,
+    saleOrOrder.thirdParty?.ruc,
+    saleOrOrder.cliente?.ruc,
+    saleOrOrder.ruc
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+    if (typeof c === 'number') return String(c);
+  }
+  return '9999999999999';
+}
+
+export function isPhysicalSaleItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  const qty = Number(item.quantity ?? item.cantidad ?? 0);
+  if (!Number.isFinite(qty) || qty <= 0) return false;
+  return tracksStock(item);
+}
+
+export function hasPhysicalSaleItems(sale) {
+  return Array.isArray(sale?.items) && sale.items.some(isPhysicalSaleItem);
+}
+
+/**
+ * Sanitiza cualquier orden de despacho (incluidas órdenes previas en Firestore que pudieran
+ * tener `clientName` guardado accidentalmente como objeto `thirdParty`) para evitar React Error #31.
+ */
+export function sanitizeDispatchOrder(order) {
+  if (!order || typeof order !== 'object') return order;
+  const safeClientName = resolveSaleClientName(order);
+  const safeClientRuc = resolveSaleClientRuc(order);
+  const safeBranchName = toSafeText(order.branchName, 'Bodega Central');
+  const safeDocNumber = toSafeText(order.documentNumber, toSafeText(order.saleId, order.id || ''));
+  const safeItems = Array.isArray(order.items)
+    ? order.items.map((l, idx) => ({
+        ...l,
+        lineId: toSafeText(l?.lineId, `${l?.productId || idx}_${idx}`),
+        name: toSafeText(l?.name ?? l?.descripcion, 'Producto'),
+        sku: toSafeText(l?.sku ?? l?.code, ''),
+        codigoBarras: toSafeText(l?.codigoBarras ?? l?.barcode, ''),
+        qtyOrdered: Number(l?.qtyOrdered) || 0,
+        qtyDispatched: Number(l?.qtyDispatched) || 0,
+        qtyPending: Number(l?.qtyPending) || 0
+      }))
+    : [];
+
+  return {
+    ...order,
+    documentNumber: safeDocNumber,
+    clientName: safeClientName,
+    clientRuc: safeClientRuc,
+    branchName: safeBranchName,
+    carrier: toSafeText(order.carrier, ''),
+    guiaRemisionNumber: toSafeText(order.guiaRemisionNumber, ''),
+    recipientName: toSafeText(order.recipientName, ''),
+    recipientId: toSafeText(order.recipientId, ''),
+    notes: toSafeText(order.notes, ''),
+    items: safeItems
+  };
+}
+
 /**
  * Construye una orden de despacho a partir de una transacción de venta existente
  * (solo incluye productos físicos inventariables; excluye servicios).
@@ -35,7 +141,7 @@ export function buildDispatchFromSale(sale, {
 } = {}) {
   const rawItems = Array.isArray(sale?.items) ? sale.items : [];
   const physicalItems = rawItems
-    .filter((item) => item && item.type !== 'SERVICE' && item.inventoryType !== 'VIRTUAL' && Number(item.quantity || item.cantidad || 0) > 0)
+    .filter(isPhysicalSaleItem)
     .map((item, idx) => {
       const qtyOrdered = Number(item.quantity ?? item.cantidad ?? 0);
       return {
@@ -43,7 +149,7 @@ export function buildDispatchFromSale(sale, {
         productId: item.productId || item.id || '',
         sku: String(item.sku || item.code || '').trim(),
         codigoBarras: String(item.codigoBarras || item.barcode || item.sku || '').trim(),
-        name: String(item.name || item.descripcion || 'Producto').trim(),
+        name: toSafeText(item.name || item.descripcion, 'Producto'),
         qtyOrdered,
         qtyDispatched: 0,
         qtyPending: qtyOrdered,
@@ -51,18 +157,23 @@ export function buildDispatchFromSale(sale, {
       };
     });
 
+  const clientName = resolveSaleClientName(sale);
+  const clientRuc = resolveSaleClientRuc(sale);
+  const clientId = toSafeText(sale?.thirdPartyId || sale?.thirdParty?.id || sale?.cliente?.id, '');
+  const deliveryAddress = toSafeText(sale?.deliveryAddress || sale?.direccion || sale?.thirdParty?.direccion, '');
+
   return {
     id: `disp_${sale?.id || Date.now()}`,
     saleId: sale?.id || '',
-    documentNumber: sale?.documentNumber || sale?.numeroDocumento || sale?.id || '',
-    documentType: sale?.documentType || 'factura',
-    claveAcceso: sale?.claveAcceso || '',
-    clientId: sale?.thirdPartyId || '',
-    clientName: sale?.thirdPartyName || sale?.thirdParty || 'Consumidor Final',
-    clientRuc: sale?.thirdPartyRuc || sale?.ruc || '9999999999999',
-    deliveryAddress: sale?.deliveryAddress || sale?.direccion || '',
-    branchId: sale?.branchId || branchId,
-    branchName: sale?.bodega || branchName,
+    documentNumber: toSafeText(sale?.documentNumber || sale?.numeroDocumento || sale?.id, ''),
+    documentType: toSafeText(sale?.documentType, 'factura'),
+    claveAcceso: toSafeText(sale?.claveAcceso, ''),
+    clientId,
+    clientName,
+    clientRuc,
+    deliveryAddress,
+    branchId: toSafeText(sale?.branchId, branchId),
+    branchName: toSafeText(sale?.bodega, branchName),
     status: DISPATCH_STATUS.PENDIENTE,
     items: physicalItems,
     stockAlreadyDeducted: Boolean(sale?.inventarioRegistrado),
@@ -70,15 +181,15 @@ export function buildDispatchFromSale(sale, {
     guiaRemisionNumber: '',
     recipientName: '',
     recipientId: '',
-    assignedTo,
-    createdBy,
-    notes,
+    assignedTo: toSafeText(assignedTo, ''),
+    createdBy: toSafeText(createdBy, 'Sistema'),
+    notes: toSafeText(notes, ''),
     history: [
       {
         at: new Date().toISOString(),
         action: 'CREATED',
-        by: createdBy || 'Sistema',
-        detail: `Orden de despacho generada desde ${sale?.documentNumber || 'venta'}`
+        by: toSafeText(createdBy, 'Sistema'),
+        detail: `Orden de despacho generada desde ${toSafeText(sale?.documentNumber, 'venta')}`
       }
     ],
     createdAt: new Date().toISOString(),
@@ -98,7 +209,8 @@ export function applyDispatchQuantities(dispatchOrder, dispatchDeltaByLine = {},
   notes = '',
   markDelivered = false
 } = {}) {
-  const updatedItems = (dispatchOrder.items || []).map((line) => {
+  const safeOrder = sanitizeDispatchOrder(dispatchOrder);
+  const updatedItems = (safeOrder.items || []).map((line) => {
     const rawDelta = Number(dispatchDeltaByLine[line.lineId] ?? 0);
     const safeDelta = Number.isFinite(rawDelta) && rawDelta > 0
       ? Math.min(rawDelta, Math.max(0, Number(line.qtyOrdered) - Number(line.qtyDispatched || 0)))
@@ -116,7 +228,7 @@ export function applyDispatchQuantities(dispatchOrder, dispatchDeltaByLine = {},
   const totalDispatched = updatedItems.reduce((s, l) => s + (Number(l.qtyDispatched) || 0), 0);
   const totalPending = updatedItems.reduce((s, l) => s + (Number(l.qtyPending) || 0), 0);
 
-  let nextStatus = dispatchOrder.status;
+  let nextStatus = safeOrder.status;
   if (totalPending <= 0.0001 && totalOrdered > 0) {
     nextStatus = markDelivered ? DISPATCH_STATUS.ENTREGADO : DISPATCH_STATUS.DESPACHADO;
   } else if (totalDispatched > 0) {
@@ -127,19 +239,19 @@ export function applyDispatchQuantities(dispatchOrder, dispatchDeltaByLine = {},
 
   const now = new Date().toISOString();
   return {
-    ...dispatchOrder,
+    ...safeOrder,
     items: updatedItems,
     status: nextStatus,
-    carrier: carrier || dispatchOrder.carrier || '',
-    guiaRemisionNumber: guiaRemisionNumber || dispatchOrder.guiaRemisionNumber || '',
-    recipientName: recipientName || dispatchOrder.recipientName || '',
-    recipientId: recipientId || dispatchOrder.recipientId || '',
-    notes: notes !== undefined && notes !== '' ? notes : (dispatchOrder.notes || ''),
-    dispatchedAt: nextStatus === DISPATCH_STATUS.DESPACHADO || nextStatus === DISPATCH_STATUS.ENTREGADO ? now : dispatchOrder.dispatchedAt || null,
-    deliveredAt: nextStatus === DISPATCH_STATUS.ENTREGADO ? now : dispatchOrder.deliveredAt || null,
+    carrier: carrier || safeOrder.carrier || '',
+    guiaRemisionNumber: guiaRemisionNumber || safeOrder.guiaRemisionNumber || '',
+    recipientName: recipientName || safeOrder.recipientName || '',
+    recipientId: recipientId || safeOrder.recipientId || '',
+    notes: notes !== undefined && notes !== '' ? notes : (safeOrder.notes || ''),
+    dispatchedAt: nextStatus === DISPATCH_STATUS.DESPACHADO || nextStatus === DISPATCH_STATUS.ENTREGADO ? now : safeOrder.dispatchedAt || null,
+    deliveredAt: nextStatus === DISPATCH_STATUS.ENTREGADO ? now : safeOrder.deliveredAt || null,
     updatedAt: now,
     history: [
-      ...(Array.isArray(dispatchOrder.history) ? dispatchOrder.history : []),
+      ...(Array.isArray(safeOrder.history) ? safeOrder.history : []),
       {
         at: now,
         action: nextStatus,
