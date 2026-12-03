@@ -6,7 +6,7 @@ import PosProductCard from './PosProductCard';
 import { UiBox, UiCard, UiHeading, UiText, UiLabel } from '../ui/layout';
 import { UiInput, UiSelect, UiTextarea, UiButton, UiModalCloseButton } from '../ui/controls';
 import { UiIconBadge } from '../ui/UiIconBadge';
-import { makeCartItem, validateCartStock, isSellable, productKind, normalizeProduct } from '../../services/productModel';
+import { makeCartItem, validateCartStock, isSellable, productKind, normalizeProduct, getProductPricingDisplay } from '../../services/productModel';
 import { settlePayments } from '../../services/paymentModel';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createThemedPortal as createPortal } from '../ui/themePortal';
@@ -2175,15 +2175,25 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                     </UiText>
                   </UiBox>
                   <UiBox {...{"style":{"border":"1px solid var(--gray-a6)","borderRadius":"var(--radius-3)"},"className":"max-h-48 overflow-y-auto custom-scrollbar"}}>
-                    {cart.map((item, idx) => (
-                      <UiBox key={idx} {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"p-3 flex justify-between items-center gap-3"}}>
-                        <UiBox {...{"className":"min-w-0 flex-1"}}>
-                          <UiText as="p" {...{"weight":"bold","color":"gray","highContrast":true,"className":"truncate"}}>{item.name}</UiText>
-                          <UiText as="p" {...{"size":"1","color":"gray","className":"mt-0.5"}}>{item.quantity} x ${Number(item.price).toFixed(2)}</UiText>
+                    {cart.map((item, idx) => {
+                      const prod = products.find(p => p.id === item.productId);
+                      const calcLine = totalsResult.items?.[idx] || item;
+                      const unitPvp = prod
+                        ? getProductPricingDisplay(prod).priceWithTax
+                        : (item.tax_mode === 'INCLUIDO'
+                            ? Number(item.price || 0)
+                            : Number(item.price || 0) * (1 + Number(item.tarifa_iva || 0)));
+                      const linePvpTotal = Number(calcLine.total_linea ?? (unitPvp * item.quantity));
+                      return (
+                        <UiBox key={idx} {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"p-3 flex justify-between items-center gap-3"}}>
+                          <UiBox {...{"className":"min-w-0 flex-1"}}>
+                            <UiText as="p" {...{"weight":"bold","color":"gray","highContrast":true,"className":"truncate"}}>{item.name}</UiText>
+                            <UiText as="p" {...{"size":"1","color":"gray","className":"mt-0.5"}}>{item.quantity} x PVP ${unitPvp.toFixed(2)}</UiText>
+                          </UiBox>
+                          <UiText {...{"weight":"bold","color":"gray","highContrast":true}}>${linePvpTotal.toFixed(2)}</UiText>
                         </UiBox>
-                        <UiText {...{"weight":"bold","color":"gray","highContrast":true}}>${(item.price * item.quantity).toFixed(2)}</UiText>
-                      </UiBox>
-                    ))}
+                      );
+                    })}
                   </UiBox>
                 </UiBox>
               </UiBox>
@@ -2192,17 +2202,23 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
               <UiBox {...{"style":{"borderTop":"1px solid var(--gray-a6)"},"className":"mt-6 pt-6 space-y-4"}}>
                 <UiBox {...{"style":{"borderRadius":"var(--radius-3)","backgroundColor":"var(--gray-2)","color":"var(--gray-12)","border":"1px solid var(--gray-a6)"},"className":"p-4 space-y-2"}}>
                   <UiBox {...{"style":{"color":"var(--gray-11)"},"className":"flex justify-between"}}>
-                    <UiText>Subtotal</UiText>
+                    <UiText>Subtotal (sin IVA)</UiText>
                     <UiText>${getSubtotal().toFixed(2)}</UiText>
                   </UiBox>
+                  {productDiscountsTotal > 0 && (
+                    <UiBox {...{"style":{"color":"var(--red-11)"},"className":"flex justify-between"}}>
+                      <UiText>Descuentos por Producto</UiText>
+                      <UiText>-${productDiscountsTotal.toFixed(2)}</UiText>
+                    </UiBox>
+                  )}
                   {getDiscountAmount() > 0 && (
                     <UiBox {...{"style":{"color":"var(--red-11)"},"className":"flex justify-between"}}>
-                      <UiText>Descuento</UiText>
+                      <UiText>Descuento General</UiText>
                       <UiText>-${getDiscountAmount().toFixed(2)}</UiText>
                     </UiBox>
                   )}
                   <UiBox {...{"style":{"color":"var(--gray-11)"},"className":"flex justify-between"}}>
-                    <UiText>IVA (15%)</UiText>
+                    <UiText>Impuestos (IVA)</UiText>
                     <UiText>${getIva().toFixed(2)}</UiText>
                   </UiBox>
                   <UiBox {...{"style":{"borderTop":"1px solid var(--gray-a6)"},"className":"flex justify-between items-end pt-2"}}>
@@ -2649,9 +2665,21 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                           </span>
                         );
                       })()}
-                      <span className={`text-base font-extrabold tabular-nums ${isOutOfStock ? 'text-[#E15B64]' : 'text-[#0B996F]'}`}>
-                        ${Number(p.price).toFixed(2)}
-                      </span>
+                      {(() => {
+                        const listPricing = getProductPricingDisplay(p);
+                        return (
+                          <div className="text-right">
+                            <span className={`block text-base font-extrabold tabular-nums leading-tight ${isOutOfStock ? 'text-[#E15B64]' : 'text-[#0B996F]'}`}>
+                              ${listPricing.priceWithTax.toFixed(2)}
+                            </span>
+                            {listPricing.taxRatePct > 0 && (
+                              <span className="block text-[10px] text-[#6B7280] font-mono tabular-nums">
+                                Base ${listPricing.priceWithoutTax.toFixed(2)} + IVA
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <button
                         type="button"
                         disabled={isOutOfStock}
@@ -2877,11 +2905,11 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                     )}
                   </div>
 
-                  {/* Nombre, SKU y precio unitario */}
+                  {/* Nombre, SKU y precio unitario (PVP con IVA) */}
                   <div className="flex-1 min-w-0">
                     <h4 className="text-xs font-bold text-[#111827] truncate" title={item.name}>{item.name}</h4>
                     <p className="text-[11px] text-[#6B7280] font-mono">
-                      {prod?.sku || 'SKU'} • ${Number(item.price).toFixed(2)} c/u
+                      {prod?.sku || 'SKU'} • PVP ${(prod ? getProductPricingDisplay(prod).priceWithTax : (item.tax_mode === 'INCLUIDO' ? Number(item.price || 0) : Number(item.price || 0) * (1 + Number(item.tarifa_iva || 0)))).toFixed(2)} c/u
                     </p>
                     {item.discount_value > 0 && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-600 mt-0.5">
@@ -2926,22 +2954,32 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                     </button>
                   </div>
 
-                  {/* Subtotal, Botón Descuento e Ícono de Eliminar */}
+                  {/* Total línea (PVP con IVA), Botón Descuento e Ícono de Eliminar */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     {(() => {
                       const calcLine = totalsResult.items?.[idx] || item;
                       const lineDiscount = calcLine.monto_descuento_linea || 0;
                       const hasDiscount = lineDiscount > 0 || calcLine.discount_type === 'SIN_IVA' || calcLine.discount_value > 0;
+                      const unitPvp = prod
+                        ? getProductPricingDisplay(prod).priceWithTax
+                        : (item.tax_mode === 'INCLUIDO'
+                            ? Number(item.price || 0)
+                            : Number(item.price || 0) * (1 + Number(item.tarifa_iva || 0)));
+                      const originalPvpTotal = unitPvp * Number(item.quantity || 1);
+                      const finalPvpTotal = Number(calcLine.total_linea ?? originalPvpTotal);
                       return (
                         <>
-                          <div className="text-right min-w-[56px]">
+                          <div className="text-right min-w-[58px]">
                             {hasDiscount && (
                               <span className="block text-[10px] text-[#9CA3AF] line-through tabular-nums">
-                                ${(item.price * item.quantity).toFixed(2)}
+                                ${originalPvpTotal.toFixed(2)}
                               </span>
                             )}
-                            <span className="text-xs font-extrabold text-[#111827] tabular-nums">
-                              ${(calcLine.subtotal_neto_linea ?? (item.price * item.quantity)).toFixed(2)}
+                            <span
+                              className="text-xs font-extrabold text-[#111827] tabular-nums"
+                              title={`Base $${Number(calcLine.subtotal_neto_linea ?? 0).toFixed(2)} + IVA $${Number(calcLine.iva_linea ?? 0).toFixed(2)}`}
+                            >
+                              ${finalPvpTotal.toFixed(2)}
                             </span>
                           </div>
                           <button
@@ -3054,7 +3092,7 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
 
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-[#4B5563]">
-                <span>Subtotal Bruto</span>
+                <span>Subtotal (sin IVA)</span>
                 <span className="font-mono font-semibold text-[#111827]">${getSubtotal().toFixed(2)}</span>
               </div>
               {productDiscountsTotal > 0 && (
@@ -3363,15 +3401,19 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                     <UiBox {...mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"p-4 space-y-3"}, {}, {"style":{"backgroundColor":"var(--blue-3)","color":"var(--gray-12)"}})}>
                       <UiHeading as="h4" {...mergeThemeProps({"size":"2","weight":"bold","color":"gray","highContrast":true})}>Ítems a Facturar</UiHeading>
                       <UiBox {...{"className":"max-h-[140px] overflow-y-auto space-y-1.5 pr-1 custom-scrollbar"}}>
-                        {cart.map((item, idx) => (
-                          <UiBox key={idx} {...{"className":"flex justify-between"}}>
-                            <UiText {...{"className":"opacity-80"}}>{item.quantity}x {item.name}</UiText>
-                            <UiText {...{"weight":"bold"}}>${(item.price * item.quantity).toFixed(2)}</UiText>
-                          </UiBox>
-                        ))}
+                        {cart.map((item, idx) => {
+                          const calcLine = totalsResult.items?.[idx] || item;
+                          const lineTotal = Number(calcLine.total_linea ?? (item.price * item.quantity));
+                          return (
+                            <UiBox key={idx} {...{"className":"flex justify-between"}}>
+                              <UiText {...{"className":"opacity-80"}}>{item.quantity}x {item.name}</UiText>
+                              <UiText {...{"weight":"bold"}}>${lineTotal.toFixed(2)}</UiText>
+                            </UiBox>
+                          );
+                        })}
                       </UiBox>
                       <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)","color":"var(--gray-12)"},"className":"pt-2.5 mt-2 flex justify-between"})}>
-                        <UiText>Subtotal: ${(getSubtotal() + getIva()).toFixed(2)}</UiText>
+                        <UiText>Base: ${getSubtotal().toFixed(2)} • IVA: ${getIva().toFixed(2)}</UiText>
                         {getDiscountAmount() > 0 && <UiText {...{"color":"red","weight":"bold"}}>Desc: -${getDiscountAmount().toFixed(2)}</UiText>}
                         <UiText {...{"color":"blue"}}>TOTAL: ${totalToPay.toFixed(2)}</UiText>
                       </UiBox>
@@ -3868,12 +3910,16 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                         <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)"},"className":"pt-3"})}>
                           <UiText as="p" {...mergeThemeProps({"weight":"bold","size":"1","color":"blue","className":"mb-1.5"})}>Ítems Detallados</UiText>
                           <UiBox {...{"className":"space-y-1"}}>
-                            {cart.map((item, idx) => (
-                              <UiBox key={idx} {...{"className":"flex justify-between"}}>
-                                <UiText {...{"color":"gray","highContrast":true,"weight":"bold"}}>{item.quantity}x {item.name}</UiText>
-                                <UiText {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>${(item.price * item.quantity).toFixed(2)}</UiText>
-                              </UiBox>
-                            ))}
+                            {cart.map((item, idx) => {
+                              const calcLine = totalsResult.items?.[idx] || item;
+                              const lineTotal = Number(calcLine.total_linea ?? (item.price * item.quantity));
+                              return (
+                                <UiBox key={idx} {...{"className":"flex justify-between"}}>
+                                  <UiText {...{"color":"gray","highContrast":true,"weight":"bold"}}>{item.quantity}x {item.name}</UiText>
+                                  <UiText {...mergeThemeProps({"weight":"bold","color":"gray","highContrast":true})}>${lineTotal.toFixed(2)}</UiText>
+                                </UiBox>
+                              );
+                            })}
                           </UiBox>
                         </UiBox>
 
@@ -4190,7 +4236,7 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                             {tx.items.map((it, idx) => (
                               <UiBox key={idx} {...{"style":{"color":"var(--gray-11)"},"className":"flex justify-between"}}>
                                 <UiText {...{"className":"truncate max-w-[150px]"}}>{it.quantity}x {it.name}</UiText>
-                                <UiText>${(it.price * it.quantity).toFixed(2)}</UiText>
+                                <UiText>${Number(it.total_linea ?? (it.price * it.quantity)).toFixed(2)}</UiText>
                               </UiBox>
                             ))}
                           </UiBox>

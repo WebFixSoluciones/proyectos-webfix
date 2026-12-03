@@ -355,13 +355,19 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
       Math.min(lineGross, Math.max(0, item.monto_descuento_linea + item.descuento_prorrateado))
     );
     const lineSub = round2(Math.max(0, lineGross - lineDiscount));
-    const lineIva = round2(lineSub * (tarifa / 100));
+    const lineIva = Number.isFinite(Number(item.iva_linea))
+      ? round2(item.iva_linea)
+      : round2(lineSub * (tarifa / 100));
 
     totalSinImpuestos = round2(totalSinImpuestos + lineSub);
     totalDescuento = round2(totalDescuento + lineDiscount);
 
-    if (!gruposIva[codPorc]) gruposIva[codPorc] = { base: 0, tarifa, valor: 0 };
+    if (!gruposIva[codPorc]) gruposIva[codPorc] = { base: 0, tarifa, valor: 0, hasIncluded: false };
     gruposIva[codPorc].base = round2(gruposIva[codPorc].base + lineSub);
+    gruposIva[codPorc].valor = round2(gruposIva[codPorc].valor + lineIva);
+    if (String(item.tax_mode || '').toUpperCase() === 'INCLUIDO') {
+      gruposIva[codPorc].hasIncluded = true;
+    }
 
     detallesXml += `
     <detalle>
@@ -383,9 +389,14 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
     </detalle>`;
   });
 
-  // Calcular IVA por grupo directamente sobre la base imponible acumulada (estándar XSD SRI sin desfase de centavos)
+  // Asegurar coherencia exacta de IVA por grupo:
+  // - Para productos con IVA INCLUIDO preserva el PVP exacto si está dentro de tolerancia SRI (±$0.01).
+  // - Para productos con IVA EXCLUIDO calcula el IVA sobre la base agrupada según regla estándar SRI.
   Object.values(gruposIva).forEach((g) => {
-    g.valor = round2(g.base * (g.tarifa / 100));
+    const computedFromBase = round2(g.base * (g.tarifa / 100));
+    if (!g.hasIncluded || Math.abs(g.valor - computedFromBase) > 0.015) {
+      g.valor = computedFromBase;
+    }
   });
 
   const totalIva = round2(Object.values(gruposIva).reduce((s, g) => s + g.valor, 0));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Box, Plus } from 'lucide-react';
+import { getProductPricingDisplay } from '../../services/productModel';
 
 export default function PosProductCard({ product, imageUrl, quantity = 0, outOfStock = false, lowStock = false, onAdd }) {
   const isService = product?.type === 'servicio';
@@ -13,7 +14,8 @@ export default function PosProductCard({ product, imageUrl, quantity = 0, outOfS
 
   const showPlaceholder = !imageUrl || imageUrl === '/product.svg' || imgFailed;
   const skuLabel = product?.sku || product?.code || (isService ? 'SERVICIO' : 'SIN SKU');
-  const priceValue = Number(product?.price ?? product?.salePrice ?? 0).toFixed(2);
+  const pricing = getProductPricingDisplay(product);
+  const priceValue = pricing.priceWithTax.toFixed(2);
 
   const dotColorClass = isUnavailable
     ? 'bg-[#E11D48]'

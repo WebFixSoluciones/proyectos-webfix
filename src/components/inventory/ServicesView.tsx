@@ -9,6 +9,7 @@ import { UiButton, UiInput, UiSelect, UiTable, UiTableHeader, UiTableRow, UiTabl
 import { Badge } from '../ui/badge';
 import { Product } from '../../modules/inventory/domain/schemas/product.schema';
 import { Category } from '../../modules/inventory/domain/schemas/category-brand.schema';
+import { getProductPricingDisplay } from '../../services/productModel';
 
 interface ServicesViewProps {
   services: Product[];
@@ -189,24 +190,25 @@ export default function ServicesView({
                 <UiTableHead className="px-5 py-3 text-xs font-semibold">Servicio</UiTableHead>
                 <UiTableHead className="px-5 py-3 text-xs font-semibold">Modalidad</UiTableHead>
                 <UiTableHead className="px-5 py-3 text-xs font-semibold">Categoría</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold">Costo Base</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold">Precio PVP</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold">IVA SRI</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold">Unidad</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold">Estado</UiTableHead>
-                <UiTableHead className="px-5 py-3 text-xs font-semibold text-center">Acciones</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold text-right">Costo Base</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold text-right">Precio sin IVA</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold text-center">IVA SRI</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold text-right">PVP Final (con IVA)</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold">Unidad</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold">Estado</UiTableHead>
+                <UiTableHead className="px-4 py-3 text-xs font-semibold text-center">Acciones</UiTableHead>
               </UiTableRow>
             </UiTableHeader>
             <UiTableBody>
               {loading ? (
                 <UiTableRow>
-                  <UiTableCell colSpan={10} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">
+                  <UiTableCell colSpan={11} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">
                     Cargando catálogo de servicios...
                   </UiTableCell>
                 </UiTableRow>
               ) : filteredServices.length === 0 ? (
                 <UiTableRow>
-                  <UiTableCell colSpan={10} style={{ color: "var(--gray-11)" }} className="px-6 py-10 text-center">
+                  <UiTableCell colSpan={11} style={{ color: "var(--gray-11)" }} className="px-6 py-10 text-center">
                     <UiBox className="flex flex-col items-center justify-center gap-2">
                       <Briefcase size={28} className="text-[var(--gray-9)]" />
                       <UiText size="2" weight="medium" color="gray">No se encontraron servicios registrados</UiText>
@@ -216,8 +218,7 @@ export default function ServicesView({
                 </UiTableRow>
               ) : (
                 filteredServices.map(s => {
-                  const salePrice = Number(s.priceA && s.priceA > 0 ? s.priceA : (s.salePrice ?? s.price ?? 0));
-                  const baseCost = Number(s.baseCost ?? s.cost ?? 0);
+                  const pricing = getProductPricingDisplay(s);
                   const isInactive = s.status === 'INACTIVE';
 
                   return (
@@ -257,22 +258,46 @@ export default function ServicesView({
                       </UiTableCell>
 
                       {/* Costo Base */}
-                      <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-11)" }} className="px-5 py-3 text-xs">
-                        ${baseCost.toFixed(2)}
+                      <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-11)" }} className="px-4 py-3 text-xs text-right tabular-nums">
+                        ${pricing.baseCost.toFixed(2)}
                       </UiTableCell>
 
-                      {/* Precio Venta PVP */}
-                      <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--green-11)" }} className="px-5 py-3 font-semibold text-xs">
-                        ${salePrice.toFixed(2)}
+                      {/* Precio sin IVA */}
+                      <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-12)" }} className="px-4 py-3 text-xs text-right tabular-nums">
+                        ${pricing.priceWithoutTax.toFixed(2)}
                       </UiTableCell>
 
                       {/* IVA SRI */}
-                      <UiTableCell style={{ color: "var(--gray-11)" }} className="px-5 py-3 text-xs">
-                        {s.taxRate ?? 15}%
+                      <UiTableCell className="px-4 py-3 text-xs text-center">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <span className="text-slate-600 tabular-nums">{pricing.taxRatePct}%</span>
+                          {pricing.taxRatePct > 0 && (
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                pricing.taxMode === 'INCLUIDO'
+                                  ? 'bg-[#E8FEDF] text-[#004227]'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {pricing.taxMode === 'INCLUIDO' ? 'Inc.' : '+ IVA'}
+                            </span>
+                          )}
+                        </div>
+                      </UiTableCell>
+
+                      {/* PVP Final (con IVA) */}
+                      <UiTableCell className="px-4 py-3 text-right">
+                        <span
+                          style={{ fontFamily: "var(--code-font-family)" }}
+                          className="font-extrabold text-xs text-[#004227] tabular-nums"
+                          title={`Base $${pricing.priceWithoutTax.toFixed(2)} + IVA $${pricing.taxAmount.toFixed(2)}`}
+                        >
+                          ${pricing.priceWithTax.toFixed(2)}
+                        </span>
                       </UiTableCell>
 
                       {/* Unidad */}
-                      <UiTableCell style={{ color: "var(--gray-11)" }} className="px-5 py-3 text-xs capitalize">
+                      <UiTableCell style={{ color: "var(--gray-11)" }} className="px-4 py-3 text-xs capitalize">
                         {s.unit || 'servicio'}
                       </UiTableCell>
 

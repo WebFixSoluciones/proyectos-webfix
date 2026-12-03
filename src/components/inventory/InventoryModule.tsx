@@ -38,6 +38,7 @@ import {
 import { Product } from '../../modules/inventory/domain/schemas/product.schema';
 import { Category, Brand } from '../../modules/inventory/domain/schemas/category-brand.schema';
 import { KardexTransaction } from '../../modules/inventory/domain/schemas/kardex-transfer.schema';
+import { getProductPricingDisplay } from '../../services/productModel';
 
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { db, appId } from '../../firebase';
@@ -653,35 +654,37 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
                     <UiTable className="w-full text-left whitespace-nowrap">
                       <UiTableHeader style={{ backgroundColor: "var(--gray-2)", color: "var(--gray-12)" }}>
                         <UiTableRow>
-                          <UiTableHead className="px-6 py-3.5">SKU</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Nombre</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Tipo</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Categoría</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Costo Base</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Precio Venta</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Impuesto</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5">Stock Actual</UiTableHead>
-                          <UiTableHead className="px-6 py-3.5 text-center">Acciones</UiTableHead>
+                          <UiTableHead className="px-5 py-3.5">SKU</UiTableHead>
+                          <UiTableHead className="px-5 py-3.5">Nombre</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5">Tipo</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5">Categoría</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5 text-right">Costo Base</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5 text-right">Precio sin IVA</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5 text-center">IVA</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5 text-right">PVP Final (con IVA)</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5">Stock Actual</UiTableHead>
+                          <UiTableHead className="px-4 py-3.5 text-center">Acciones</UiTableHead>
                         </UiTableRow>
                       </UiTableHeader>
                       <UiTableBody>
                         {loading ? (
                           <UiTableRow>
-                            <UiTableCell colSpan={9} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">Cargando catálogo...</UiTableCell>
+                            <UiTableCell colSpan={10} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">Cargando catálogo...</UiTableCell>
                           </UiTableRow>
                         ) : filteredProducts.length === 0 ? (
                           <UiTableRow>
-                            <UiTableCell colSpan={9} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">No se encontraron productos en el catálogo.</UiTableCell>
+                            <UiTableCell colSpan={10} style={{ color: "var(--gray-11)" }} className="px-6 py-8 text-center">No se encontraron productos en el catálogo.</UiTableCell>
                           </UiTableRow>
                         ) : (
                           filteredProducts.map(p => {
                             const stock = Number(p.stock ?? stocks[p.id || ''] ?? 0);
                             const isService = p.type === 'SERVICE';
+                            const pricing = getProductPricingDisplay(p);
                             
                             return (
                               <UiTableRow key={p.id}>
-                                <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-12)" }} className="px-6 py-3.5">{p.sku}</UiTableCell>
-                                <UiTableCell className="px-6 py-2.5">
+                                <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-12)" }} className="px-5 py-3.5">{p.sku}</UiTableCell>
+                                <UiTableCell className="px-5 py-2.5">
                                   <UiBox className="flex items-center gap-3">
                                     <img 
                                       src={p.imageUrl && !p.imageUrl.includes('placehold.co') && !p.imageUrl.includes('placehold.net') ? p.imageUrl : '/product.svg'} 
@@ -698,7 +701,7 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
                                     </UiBox>
                                   </UiBox>
                                 </UiTableCell>
-                                <UiTableCell className="px-6 py-3.5">
+                                <UiTableCell className="px-4 py-3.5">
                                   <UiBox className="flex items-center gap-1.5 flex-wrap">
                                     {p.status === 'INACTIVE' ? (
                                       <Badge variant="soft" color="red" size="1">Inactivo</Badge>
@@ -711,11 +714,40 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
                                     {p.type === 'SERVICE' && <Badge variant="soft" color="pink" size="1">Servicio</Badge>}
                                   </UiBox>
                                 </UiTableCell>
-                                <UiTableCell style={{ color: "var(--gray-11)" }} className="px-6 py-3.5">{getCategoryName(p.categoryId)}</UiTableCell>
-                                <UiTableCell style={{ fontFamily: "var(--code-font-family)" }} className="px-6 py-3.5">${(Number(p.baseCost ?? p.cost ?? 0)).toFixed(2)}</UiTableCell>
-                                <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--green-11)" }} className="px-6 py-3.5 font-medium">${(Number(p.salePrice ?? p.price ?? 0)).toFixed(2)}</UiTableCell>
-                                <UiTableCell style={{ color: "var(--gray-11)" }} className="px-6 py-3.5">{p.taxRate ?? 15}%</UiTableCell>
-                                <UiTableCell className="px-6 py-3.5">
+                                <UiTableCell style={{ color: "var(--gray-11)" }} className="px-4 py-3.5">{getCategoryName(p.categoryId)}</UiTableCell>
+                                <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-11)" }} className="px-4 py-3.5 text-right tabular-nums">
+                                  ${pricing.baseCost.toFixed(2)}
+                                </UiTableCell>
+                                <UiTableCell style={{ fontFamily: "var(--code-font-family)", color: "var(--gray-12)" }} className="px-4 py-3.5 text-right tabular-nums">
+                                  ${pricing.priceWithoutTax.toFixed(2)}
+                                </UiTableCell>
+                                <UiTableCell className="px-4 py-3.5 text-center">
+                                  <div className="inline-flex items-center justify-center gap-1">
+                                    <span className="text-xs font-medium text-slate-600 tabular-nums">{pricing.taxRatePct}%</span>
+                                    {pricing.taxRatePct > 0 && (
+                                      <span
+                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                          pricing.taxMode === 'INCLUIDO'
+                                            ? 'bg-[#E8FEDF] text-[#004227]'
+                                            : 'bg-slate-100 text-slate-600'
+                                        }`}
+                                        title={pricing.taxMode === 'INCLUIDO' ? 'El precio asignado ya incluye IVA' : 'Al precio base se suma IVA'}
+                                      >
+                                        {pricing.taxMode === 'INCLUIDO' ? 'Inc.' : '+ IVA'}
+                                      </span>
+                                    )}
+                                  </div>
+                                </UiTableCell>
+                                <UiTableCell className="px-4 py-3.5 text-right">
+                                  <span
+                                    style={{ fontFamily: "var(--code-font-family)" }}
+                                    className="font-extrabold text-[#004227] tabular-nums"
+                                    title={`Base $${pricing.priceWithoutTax.toFixed(2)} + IVA $${pricing.taxAmount.toFixed(2)}`}
+                                  >
+                                    ${pricing.priceWithTax.toFixed(2)}
+                                  </span>
+                                </UiTableCell>
+                                <UiTableCell className="px-4 py-3.5">
                                   {isService || p.inventoryType === 'VIRTUAL' ? (
                                     <Badge variant="soft" color="gray" size="1">Virtual (N/A)</Badge>
                                   ) : stock > 0 ? (

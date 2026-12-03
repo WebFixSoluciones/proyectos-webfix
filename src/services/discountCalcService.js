@@ -180,8 +180,9 @@ export function calculateTransactionTotals(items = [], generalDiscount = null, n
       precioBaseUnitario = precioDigitado / (1 + tarifaIva);
     }
 
-    // Paso 2 - Subtotal bruto
-    const subtotalBruto = roundMoney(cantidad * precioBaseUnitario);
+    // Paso 2 - Subtotal bruto (conservamos la base exacta sin redondeo prematuro para respetar PVP con IVA)
+    const subtotalBrutoExact = cantidad * precioBaseUnitario;
+    const subtotalBruto = roundMoney(subtotalBrutoExact);
 
     // Paso 3 - Aplicar descuento de PRODUCTO condicionado por volumen, mecánica y vigencia
     let descuentoLinea = 0;
@@ -298,6 +299,9 @@ export function calculateTransactionTotals(items = [], generalDiscount = null, n
       discount_type: appliedDiscountType,
       precio_base_unitario: precioBaseUnitario,
       subtotal_bruto: subtotalBruto,
+      _subtotal_bruto_exact: subtotalBrutoExact,
+      _precio_digitado: precioDigitado,
+      _tax_mode: taxMode,
       monto_descuento_linea: descuentoLinea,
       monto_descuento_pvp: descuentoPvp,
       subtotal_neto_linea: subtotalNetoLinea,
@@ -367,17 +371,29 @@ export function calculateTransactionTotals(items = [], generalDiscount = null, n
 
     const subtotalNetoLineaFinal = roundMoney(Math.max(0, item.subtotal_neto_linea - descuentoProrrateado));
 
-    // Paso 8 - IVA por línea (siempre sobre la base neta FINAL, después de todos los descuentos)
-    const ivaLinea = roundMoney(subtotalNetoLineaFinal * item.tarifa_iva);
+    // Paso 8 - IVA por línea:
+    // Cuando el precio se configuró como IVA INCLUIDO, respetamos el PVP exacto sin +$0.01 por doble redondeo
+    // (ej: $151.99 con 15% IVA => base $132.17 + IVA $19.82 = $151.99 exactos, dentro de la tolerancia SRI).
+    let ivaLinea;
+    if (item._tax_mode === 'INCLUIDO' && item.tarifa_iva > 0) {
+      const noDiscounts = item.monto_descuento_linea === 0 && descuentoProrrateado === 0;
+      const targetGross = noDiscounts
+        ? roundMoney((Number(item.quantity) || 0) * (Number(item._precio_digitado) || 0))
+        : roundMoney(Math.max(0, item._subtotal_bruto_exact - item.monto_descuento_linea - descuentoProrrateado) * (1 + item.tarifa_iva));
+      ivaLinea = roundMoney(Math.max(0, targetGross - subtotalNetoLineaFinal));
+    } else {
+      ivaLinea = roundMoney(subtotalNetoLineaFinal * item.tarifa_iva);
+    }
 
     // Paso 9 - Totales
-    const totalLinea = subtotalNetoLineaFinal + ivaLinea;
+    const totalLinea = roundMoney(subtotalNetoLineaFinal + ivaLinea);
 
-    totalIva += ivaLinea;
-    totalNetoFinal += subtotalNetoLineaFinal;
+    totalIva = roundMoney(totalIva + ivaLinea);
+    totalNetoFinal = roundMoney(totalNetoFinal + subtotalNetoLineaFinal);
 
+    const { _subtotal_bruto_exact: _sb, _precio_digitado: _pd, _tax_mode: _tm, ...publicItem } = item;
     return {
-      ...item,
+      ...publicItem,
       descuento_prorrateado: descuentoProrrateado,
       subtotal_neto_linea_final: subtotalNetoLineaFinal,
       iva_linea: ivaLinea,

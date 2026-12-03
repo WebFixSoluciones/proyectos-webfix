@@ -23,20 +23,48 @@ export function taxRateFor(product) {
   return Number.isFinite(rate) && rate >= 0 ? (rate > 1 ? rate / 100 : rate) : 0;
 }
 
+const round2 = (n) => Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+
 export function normalizeProduct(product, categories = [], brands = []) {
   const rate = taxRateFor(product);
-  const base = Number(product.precio_sin_iva ?? product.salePrice ?? product.price ?? product.priceASinImpuesto ?? 0);
-  const gross = Number(product.precio_con_iva ?? (Number(product.priceA) > 0 ? product.priceA : base * (1 + rate)));
+  const taxMode = String(product?.tax_mode || '').toUpperCase() === 'INCLUIDO' ? 'INCLUIDO' : 'EXCLUIDO';
+  const rawBase = Number(
+    product.precio_sin_iva > 0
+      ? product.precio_sin_iva
+      : (product.salePrice > 0
+          ? product.salePrice
+          : (product.priceASinImpuesto > 0
+              ? product.priceASinImpuesto
+              : (taxMode === 'EXCLUIDO' ? (product.price ?? 0) : 0)))
+  );
+  const rawGross = Number(
+    product.precio_con_iva > 0
+      ? product.precio_con_iva
+      : (Number(product.priceA) > 0
+          ? product.priceA
+          : (taxMode === 'INCLUIDO' && Number(product.price) > 0 ? product.price : 0))
+  );
+
+  let base;
+  let gross;
+  if (taxMode === 'INCLUIDO' && rawGross > 0) {
+    gross = round2(rawGross);
+    base = rate > 0 ? (gross / (1 + rate)) : gross;
+  } else {
+    base = rawBase > 0 ? rawBase : (rawGross > 0 && rate > 0 ? rawGross / (1 + rate) : rawGross);
+    gross = round2(base * (1 + rate));
+  }
+
   return {
     ...product,
     productType: productKind(product),
     type: productKind(product) === 'SERVICE' ? 'servicio' : 'producto',
-    price: product.tax_mode === 'INCLUIDO' ? gross : base,
+    price: taxMode === 'INCLUIDO' ? gross : round2(base),
     cost: Number(product.baseCost ?? product.cost ?? 0),
-    ivaCategory: rate * 100,
+    ivaCategory: Math.round(rate * 100),
     tarifa_iva: rate,
-    tax_mode: product.tax_mode || 'EXCLUIDO',
-    precio_sin_iva: base,
+    tax_mode: taxMode,
+    precio_sin_iva: Number(base.toFixed(4)),
     precio_con_iva: gross,
     stock: Number(product.stock ?? 0),
     minStock: Number(product.stockMinimo ?? product.minStock ?? 5),
@@ -44,6 +72,25 @@ export function normalizeProduct(product, categories = [], brands = []) {
     marca: brands.find(b => b.id === product.brandId)?.name || product.marca || '',
     bodega: product.bodega || 'Bodega Central',
     codigoBarras: product.codigoBarras || '',
+  };
+}
+
+/**
+ * Fuente única de verdad para mostrar precios de un producto/servicio
+ * de forma transparente en Inventario, Servicios, POS y Cotizaciones.
+ */
+export function getProductPricingDisplay(product) {
+  const norm = normalizeProduct(product || {});
+  const priceWithoutTax = round2(norm.precio_sin_iva);
+  const priceWithTax = round2(norm.precio_con_iva);
+  const taxAmount = round2(Math.max(0, priceWithTax - priceWithoutTax));
+  return {
+    baseCost: round2(norm.cost),
+    priceWithoutTax,
+    priceWithTax,
+    taxAmount,
+    taxRatePct: Math.round((norm.tarifa_iva || 0) * 100),
+    taxMode: norm.tax_mode,
   };
 }
 
