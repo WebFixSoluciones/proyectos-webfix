@@ -1,17 +1,18 @@
 import { mergeThemeProps } from '../ui/themeProps';
 import { createThemedPortal } from '../ui/themePortal';
-import { UiBox, UiCard, UiHeading, UiText, UiLabel } from '../ui/layout';
+import { UiBox, UiHeading, UiText, UiLabel } from '../ui/layout';
 import { UiButton, UiInput, UiSelect, UiTextarea } from '../ui/controls';
 import React, { useState, useEffect } from 'react';
 import { 
   Briefcase, DollarSign, Tag, Save, X, 
-  Percent, FileText, AlertCircle, FolderOpen,
+  Percent, AlertCircle, Image, Loader2,
   Globe, Clock, Sparkles, Layers, ShieldCheck
 } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { productRepository } from '../../modules/inventory/repositories/ProductRepository';
 import { categoryBrandRepository } from '../../modules/inventory/repositories/CategoryBrandRepository';
 import { Category } from '../../modules/inventory/domain/schemas/category-brand.schema';
+import { uploadCatalogImage } from '../../utils/imageUpload';
 
 interface ServiceCreationFormProps {
   onClose: () => void;
@@ -19,16 +20,17 @@ interface ServiceCreationFormProps {
   isInline?: boolean;
   serviceToEdit?: any;
   onOpenCategories?: () => void;
+  showToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const SERVICE_KINDS = [
-  { id: 'DIGITAL', label: 'Digital / Software / Licencia', icon: Globe, color: 'blue' },
-  { id: 'CONSULTORIA', label: 'Consultoría / Asesoría', icon: Briefcase, color: 'purple' },
-  { id: 'PRESENCIAL', label: 'Presencial / En Sitio', icon: Layers, color: 'green' },
-  { id: 'MANTENIMIENTO', label: 'Mantenimiento / Soporte Técnico', icon: ShieldCheck, color: 'amber' },
-  { id: 'SUSCRIPCION', label: 'Suscripción / Membresía', icon: Clock, color: 'indigo' },
-  { id: 'MANO_DE_OBRA', label: 'Mano de Obra / Instalación', icon: Briefcase, color: 'cyan' },
-  { id: 'OTRO', label: 'Otro Servicio', icon: Tag, color: 'gray' },
+  { id: 'DIGITAL', label: 'Digital', icon: Globe },
+  { id: 'CONSULTORIA', label: 'Consultoría', icon: Briefcase },
+  { id: 'PRESENCIAL', label: 'Presencial', icon: Layers },
+  { id: 'MANTENIMIENTO', label: 'Soporte', icon: ShieldCheck },
+  { id: 'SUSCRIPCION', label: 'Suscripción', icon: Clock },
+  { id: 'MANO_DE_OBRA', label: 'Mano de Obra', icon: Briefcase },
+  { id: 'OTRO', label: 'Otro', icon: Tag },
 ];
 
 export default function ServiceCreationForm({ 
@@ -36,12 +38,14 @@ export default function ServiceCreationForm({
   onSuccess,
   isInline = false,
   serviceToEdit = null,
-  onOpenCategories
+  onOpenCategories,
+  showToast
 }: ServiceCreationFormProps) {
   const [formData, setFormData] = useState({
     sku: serviceToEdit?.sku || '',
     name: serviceToEdit?.name || '',
     description: serviceToEdit?.description || '',
+    imageUrl: serviceToEdit?.imageUrl && serviceToEdit.imageUrl !== '/product.svg' ? serviceToEdit.imageUrl : '',
     type: 'SERVICE',
     serviceKind: serviceToEdit?.serviceKind || 'DIGITAL',
     deliveryFormat: serviceToEdit?.deliveryFormat || '',
@@ -66,6 +70,7 @@ export default function ServiceCreationForm({
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -113,6 +118,35 @@ export default function ServiceCreationForm({
     setFormData(prev => ({ ...prev, sku: `${prefix}-${randomCode}` }));
   };
 
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsUploadingImage(true);
+    try {
+      const result = await uploadCatalogImage(file, {
+        folder: 'services',
+        onPreview: (previewUrl: string) => {
+          setFormData(prev => ({ ...prev, imageUrl: previewUrl }));
+        }
+      });
+      setFormData(prev => ({ ...prev, imageUrl: result.url }));
+      showToast?.(
+        result.source === 'storage'
+          ? 'Imagen del servicio subida correctamente.'
+          : 'Imagen optimizada y cargada lista para guardar.',
+        'success'
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'No se pudo cargar la imagen. Prueba con JPG, PNG o WebP.';
+      setError(msg);
+      showToast?.(msg, 'error');
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -120,10 +154,13 @@ export default function ServiceCreationForm({
 
     const payload = {
       ...formData,
+      imageUrl: formData.imageUrl || '/product.svg',
       type: 'SERVICE' as const,
       inventoryType: 'VIRTUAL' as const,
       isDigital: formData.serviceKind === 'DIGITAL',
       salePrice: Number(netPrice.toFixed(2)),
+      precio_sin_iva: Number(netPrice.toFixed(4)),
+      precio_con_iva: Number(finalPriceWithTax.toFixed(4)),
       priceA: Number(finalPriceWithTax.toFixed(2)),
       priceASinImpuesto: Number(netPrice.toFixed(2)),
       priceB: Number(formData.priceB) || 0,
@@ -159,377 +196,428 @@ export default function ServiceCreationForm({
   const formJSX = (
     <UiBox 
       {...(isInline 
-        ? mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"w-full"}) 
-        : mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)"},"className":"relative w-full max-w-4xl max-h-[90vh] overflow-y-auto custom-scrollbar"}))}
+        ? mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"w-full max-w-6xl mx-auto"}) 
+        : mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)"},"className":"relative w-full max-w-5xl max-h-[90vh] overflow-y-auto custom-scrollbar"}))}
     >
-      {/* Header */}
-      <UiCard {...mergeThemeProps({"style":{"backgroundColor":"var(--color-panel-solid)","borderBottom":"1px solid var(--gray-a4)"},"className":"p-4 sm:p-5 flex items-center justify-between"})}>
+      {/* Header compacto */}
+      <UiBox className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--gray-a6)] bg-[var(--color-panel-solid)] sticky top-0 z-20">
         <UiBox className="flex items-center gap-3">
-          <UiBox style={{ borderRadius: "var(--radius-3)", backgroundColor: "var(--indigo-3)", color: "var(--indigo-11)" }} className="p-2.5 shrink-0">
-            <Briefcase size={20} />
+          <UiBox style={{ borderRadius: "var(--radius-3)", backgroundColor: "var(--indigo-3)", color: "var(--indigo-11)" }} className="p-2 shrink-0 flex items-center justify-center">
+            <Briefcase size={18} />
           </UiBox>
           <UiBox>
-            <UiHeading as="h2" size="3" weight="bold" color="gray" highContrast>
-              {serviceToEdit?.id ? 'Editar Servicio' : 'Nuevo Servicio Especializado'}
-            </UiHeading>
+            <UiBox className="flex items-center gap-2">
+              <UiHeading as="h2" size="2" weight="bold" color="gray" highContrast>
+                {serviceToEdit?.id ? 'Editar Servicio' : 'Nuevo Servicio'}
+              </UiHeading>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#E8FEDF] text-[#004227] border border-[#B3F4CB]">
+                Servicio
+              </span>
+            </UiBox>
             <UiText as="p" size="1" color="gray">
               {serviceToEdit?.id 
-                ? 'Actualiza las tarifas, categoría y modalidad de prestación del servicio' 
-                : 'Registra un servicio digital, profesional o presencial para venta y facturación'}
+                ? 'Actualiza tarifas, modalidad y detalles del servicio' 
+                : 'Registra un servicio digital, profesional o presencial para facturación'}
             </UiText>
           </UiBox>
         </UiBox>
-        <UiButton 
-          iconOnly
-          onClick={onClose}
-          variant="soft"
-          color="gray"
-          size="2"
-          title="Cerrar formulario"
-        >
-          <X size={16} />
-        </UiButton>
-      </UiCard>
 
-      {/* Form Content */}
-      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-6">
-        
-        {error && (
-          <UiBox style={{ borderRadius: "var(--radius-3)", border: "1px solid var(--red-a6)", backgroundColor: "var(--red-3)", color: "var(--red-11)" }} className="flex items-center gap-3 p-4">
-            <AlertCircle size={18} className="shrink-0 text-[var(--red-9)]" />
-            <UiText as="p" size="2" weight="medium">{error}</UiText>
-          </UiBox>
-        )}
-
-        {/* Modalidad de Servicio (Selector Rápido) */}
-        <UiBox>
-          <UiLabel size="1" weight="bold" color="gray" className="block mb-2">
-            Tipo o Modalidad de Servicio *
-          </UiLabel>
-          <UiBox className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-            {SERVICE_KINDS.map(kind => {
-              const isSelected = formData.serviceKind === kind.id;
-              const IconComp = kind.icon;
-              return (
-                <button
-                  key={kind.id}
-                  type="button"
-                  onClick={() => setFormData(prev => ({ 
-                    ...prev, 
-                    serviceKind: kind.id, 
-                    isDigital: kind.id === 'DIGITAL' 
-                  }))}
-                  style={{
-                    borderRadius: "var(--radius-3)",
-                    border: isSelected ? "1.5px solid var(--indigo-9)" : "1px solid var(--gray-a5)",
-                    backgroundColor: isSelected ? "var(--indigo-3)" : "var(--gray-2)",
-                    color: isSelected ? "var(--indigo-12)" : "var(--gray-11)",
-                  }}
-                  className="p-2.5 flex flex-col items-center justify-center text-center gap-1.5 transition-all hover:border-[var(--gray-a7)] cursor-pointer"
-                >
-                  <IconComp size={16} className={isSelected ? "text-[var(--indigo-9)]" : "text-[var(--gray-10)]"} />
-                  <span className="text-[11px] font-medium leading-tight">{kind.label.split('/')[0].trim()}</span>
-                </button>
-              );
-            })}
-          </UiBox>
-        </UiBox>
-
-        {/* Información Básica */}
-        <UiBox className="space-y-4">
-          <UiHeading as="h3" size="2" weight="bold" color="blue" className="flex items-center gap-2">
-            <Briefcase size={15} /> Información Principal
-          </UiHeading>
-
-          <UiBox className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            
-            {/* SKU con generador automático */}
-            <UiBox>
-              <UiBox className="flex items-center justify-between mb-1.5">
-                <UiLabel size="1" weight="bold" color="gray">Código / SKU *</UiLabel>
-                <button
-                  type="button"
-                  onClick={handleGenerateSku}
-                  className="text-[11px] font-semibold text-[var(--accent-11)] hover:underline flex items-center gap-1 cursor-pointer"
-                  title="Generar código automático"
-                >
-                  <Sparkles size={11} /> Auto SKU
-                </button>
-              </UiBox>
-              <UiInput
-                type="text"
-                name="sku"
-                required
-                value={formData.sku}
-                onChange={handleInputChange}
-                placeholder="Ej. SERV-1024"
-                iconPrefix={<Tag size={14} className="text-[var(--gray-10)]" />}
-                size="2"
-                className="w-full font-mono uppercase text-[13px]"
-              />
-            </UiBox>
-
-            {/* Nombre del Servicio */}
-            <UiBox className="sm:col-span-1 lg:col-span-2">
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Nombre del Servicio *</UiLabel>
-              <UiInput
-                type="text"
-                name="name"
-                required
-                value={formData.name}
-                onChange={handleInputChange}
-                placeholder="Ej. Desarrollo Web a Medida / Soporte Técnico Mensual"
-                iconPrefix={<Briefcase size={14} className="text-[var(--gray-10)]" />}
-                size="2"
-                className="w-full text-[13px]"
-              />
-            </UiBox>
-
-            {/* Categoría existente vinculada */}
-            <UiBox>
-              <UiBox className="flex items-center justify-between mb-1.5">
-                <UiLabel size="1" weight="bold" color="gray">Categoría del Servicio</UiLabel>
-                {onOpenCategories && (
-                  <button
-                    type="button"
-                    onClick={onOpenCategories}
-                    className="text-[11px] font-semibold text-[var(--gray-11)] hover:text-[var(--accent-11)] cursor-pointer"
-                  >
-                    + Gestionar
-                  </button>
-                )}
-              </UiBox>
-              <UiSelect
-                name="categoryId"
-                value={formData.categoryId}
-                onChange={handleInputChange}
-                size="2"
-                color="gray"
-                className="w-full cursor-pointer"
-              >
-                <option value="">Sin Categoría Asignada</option>
-                {categories.map(cat => (
-                  <option key={cat.id} value={cat.id}>{cat.name}</option>
-                ))}
-              </UiSelect>
-            </UiBox>
-
-            {/* Unidad de Cobro */}
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Unidad de Cobro</UiLabel>
-              <UiSelect 
-                name="unit" 
-                value={formData.unit} 
-                onChange={handleInputChange}
-                size="2"
-                color="gray"
-                className="w-full cursor-pointer"
-              >
-                <option value="servicio">Por Servicio</option>
-                <option value="hora">Por Hora</option>
-                <option value="proyecto">Por Proyecto</option>
-                <option value="mes">Por Mes / Mensualidad</option>
-                <option value="año">Por Año / Anualidad</option>
-                <option value="licencia">Por Licencia</option>
-                <option value="usuario">Por Usuario / Asiento</option>
-                <option value="visita">Por Visita Técnica</option>
-                <option value="paquete">Por Paquete / Combo</option>
-              </UiSelect>
-            </UiBox>
-
-            {/* Tiempo Estimado / Entrega */}
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Tiempo Estimado / Plazo</UiLabel>
-              <UiInput
-                type="text"
-                name="estimatedDuration"
-                value={formData.estimatedDuration}
-                onChange={handleInputChange}
-                placeholder="Ej. Inmediato, 24-48h, 5 días"
-                iconPrefix={<Clock size={14} className="text-[var(--gray-10)]" />}
-                size="2"
-                className="w-full text-[13px]"
-              />
-            </UiBox>
-
-            {/* Formato de entrega / Acceso digital */}
-            <UiBox className="sm:col-span-2 lg:col-span-3">
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">
-                {formData.serviceKind === 'DIGITAL' 
-                  ? 'Formato de entrega / Enlace o plataforma digital (Opcional)' 
-                  : 'Lugar o modalidad de prestación (Opcional)'}
-              </UiLabel>
-              <UiInput
-                type="text"
-                name="deliveryFormat"
-                value={formData.deliveryFormat}
-                onChange={handleInputChange}
-                placeholder={formData.serviceKind === 'DIGITAL' 
-                  ? "Ej. Descarga directa, credenciales por email, acceso a portal web, Google Meet" 
-                  : "Ej. En instalaciones del cliente, Taller central, Remoto vía AnyDesk"}
-                size="2"
-                className="w-full text-[13px]"
-              />
-            </UiBox>
-
-            {/* Descripción del servicio */}
-            <UiBox className="sm:col-span-2 lg:col-span-3">
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Descripción y Alcance del Servicio</UiLabel>
-              <UiTextarea
-                name="description"
-                value={formData.description}
-                onChange={handleInputChange}
-                placeholder="Detalla qué incluye el servicio, garantías y condiciones para el cliente..."
-                rows={2}
-                className="w-full text-[13px] resize-none"
-              />
-            </UiBox>
-          </UiBox>
-        </UiBox>
-
-        <UiBox style={{ backgroundColor: "var(--gray-a4)" }} className="w-full h-px" />
-
-        {/* Sección Precios y Tarifas SRI */}
-        <UiBox className="space-y-4">
-          <UiHeading as="h3" size="2" weight="bold" color="green" className="flex items-center gap-2">
-            <DollarSign size={15} /> Tarifas, Costos e Impuestos (SRI Ecuador)
-          </UiHeading>
-
-          <UiBox className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Costo de Prestación */}
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Costo de Prestación / Base ($)</UiLabel>
-              <UiInput
-                type="number"
-                name="baseCost"
-                min="0"
-                step="0.01"
-                required
-                value={formData.baseCost}
-                onChange={handleInputChange}
-                iconPrefix={<DollarSign size={14} className="text-[var(--gray-10)]" />}
-                size="2"
-                className="w-full font-mono text-[13px]"
-              />
-            </UiBox>
-
-            {/* Margen de Ganancia */}
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Margen de Ganancia (%)</UiLabel>
-              <UiInput
-                type="number"
-                name="marginPercentage"
-                min="0"
-                step="1"
-                required
-                value={formData.marginPercentage}
-                onChange={handleInputChange}
-                iconPrefix={<Percent size={14} className="text-[var(--gray-10)]" />}
-                size="2"
-                className="w-full font-mono text-[13px]"
-              />
-            </UiBox>
-
-            {/* Tarifa IVA SRI */}
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Tarifa IVA SRI</UiLabel>
-              <UiSelect
-                name="taxRate"
-                value={formData.taxRate}
-                onChange={handleInputChange}
-                size="2"
-                color="gray"
-                className="w-full cursor-pointer font-medium"
-              >
-                <option value={15}>IVA 15% (Tarifa General SRI)</option>
-                <option value={5}>IVA 5% (Construcción / Especial)</option>
-                <option value={0}>IVA 0% (Servicios Exentos / No Objeto)</option>
-              </UiSelect>
-            </UiBox>
-          </UiBox>
-
-          {/* Precios A / B / C */}
-          <UiBox className="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-3">
-            <UiBox>
-              <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">Modalidad de Precio</UiLabel>
-              <UiSelect 
-                name="tax_mode" 
-                value={formData.tax_mode} 
-                onChange={handleInputChange}
-                size="2"
-                color="gray"
-                className="w-full cursor-pointer text-xs"
-              >
-                <option value="EXCLUIDO">Precios sin IVA</option>
-                <option value="INCLUIDO">Precios con IVA incluido</option>
-              </UiSelect>
-            </UiBox>
-            {['A', 'B', 'C'].map(tier => (
-              <UiBox key={tier}>
-                <UiLabel size="1" weight="bold" color="gray" className="block mb-1.5">
-                  Precio {tier} ({formData.tax_mode === 'INCLUIDO' ? 'Inc. IVA' : 'Sin IVA'})
-                </UiLabel>
-                <UiInput 
-                  type="number" 
-                  min="0" 
-                  step="0.01" 
-                  name={`price${tier}SinImpuesto`} 
-                  value={formData[`price${tier}SinImpuesto` as keyof typeof formData] || ''} 
-                  onChange={handleInputChange} 
-                  size="2"
-                  placeholder="0.00"
-                  className="w-full font-mono text-[13px]" 
-                />
-              </UiBox>
-            ))}
-          </UiBox>
-
-          {/* Resumen de Precios Card */}
-          <UiBox 
-            style={{ 
-              borderRadius: "var(--radius-3)", 
-              border: "1px solid var(--gray-a6)", 
-              backgroundColor: "var(--gray-2)" 
-            }} 
-            className="mt-4 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-          >
-            <UiBox>
-              <UiText as="p" size="1" weight="bold" color="indigo" className="mb-0.5">
-                Precio Principal de Venta al Público (PVP)
-              </UiText>
-              <UiBox className="flex items-baseline gap-2">
-                <UiText size="6" weight="bold" color="gray" highContrast className="font-mono">
-                  ${finalPriceWithTax.toFixed(2)}
-                </UiText>
-                <Badge variant="soft" color={formData.taxRate > 0 ? "indigo" : "gray"} size="1">
-                  {formData.taxRate > 0 ? `Inc. IVA ${formData.taxRate}%` : 'IVA 0%'}
-                </Badge>
-              </UiBox>
-            </UiBox>
-            <UiBox className="text-left sm:text-right space-y-0.5 text-xs text-[var(--gray-11)]">
-              <div>Subtotal Neto: <span className="font-mono font-medium text-[var(--gray-12)]">${netPrice.toFixed(2)}</span></div>
-              <div>IVA Calculado: <span className="font-mono font-medium text-[var(--gray-12)]">${(finalPriceWithTax - netPrice).toFixed(2)}</span></div>
-              <div className="text-[var(--green-11)] font-medium">Margen Neto: ${(netPrice - formData.baseCost).toFixed(2)}</div>
-            </UiBox>
-          </UiBox>
-        </UiBox>
-
-        {/* Disponibilidad en Ventas */}
-        <UiBox className="flex items-center gap-2 pt-2">
-          <label className="flex items-center gap-2.5 cursor-pointer select-none text-[13px] text-[var(--gray-12)] font-medium">
+        <UiBox className="flex items-center gap-2.5">
+          <label className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--gray-a6)] bg-[var(--gray-2)] hover:bg-[var(--gray-3)] cursor-pointer transition-colors select-none">
+            <span className="text-[11px] font-medium text-[var(--gray-11)]">Mostrar en Ventas y POS</span>
             <input
               type="checkbox"
               name="showInSales"
               checked={formData.showInSales}
               onChange={e => setFormData(prev => ({ ...prev, showInSales: e.target.checked }))}
-              className="w-4 h-4 rounded text-[var(--accent-9)] cursor-pointer"
+              className="w-3.5 h-3.5 rounded accent-[#0B996F] cursor-pointer"
             />
-            <span>Disponible inmediatamente en Facturación Administrativa, Cotizaciones y POS</span>
           </label>
+          <UiButton 
+            iconOnly
+            type="button"
+            onClick={onClose}
+            variant="ghost"
+            color="gray"
+            size="2"
+            title="Cerrar formulario"
+          >
+            <X size={16} />
+          </UiButton>
         </UiBox>
+      </UiBox>
+
+      {/* Form Content en 2 columnas compactas */}
+      <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4">
+        {error && (
+          <UiBox style={{ borderRadius: "var(--radius-3)", border: "1px solid var(--red-a6)", backgroundColor: "var(--red-3)", color: "var(--red-11)" }} className="flex items-center gap-3 p-3">
+            <AlertCircle size={16} className="shrink-0 text-[var(--red-9)]" />
+            <UiText as="p" size="1" weight="medium">{error}</UiText>
+          </UiBox>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* ==================== COLUMNA IZQUIERDA (7 cols) ==================== */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* Tarjeta 1: Modalidad de Servicio */}
+            <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-2.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#0B996F]">
+                Tipo o Modalidad de Servicio *
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                {SERVICE_KINDS.map(kind => {
+                  const isSelected = formData.serviceKind === kind.id;
+                  const IconComp = kind.icon;
+                  return (
+                    <button
+                      key={kind.id}
+                      type="button"
+                      onClick={() => setFormData(prev => ({ 
+                        ...prev, 
+                        serviceKind: kind.id, 
+                        isDigital: kind.id === 'DIGITAL' 
+                      }))}
+                      className={`p-2 rounded-lg border flex flex-col items-center justify-center text-center gap-1 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#E8FEDF] border-[#0B996F] text-[#004227]'
+                          : 'bg-[#FAFAFA] border-[#E3E3E3] text-[#474747] hover:bg-[#F4F4F5]'
+                      }`}
+                    >
+                      <IconComp size={15} />
+                      <span className="text-[10px] font-semibold leading-tight">{kind.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Tarjeta 2: Identidad y Foto */}
+            <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3.5">
+              <div className="flex items-center gap-1.5 text-[#0B996F] font-bold text-[11px] uppercase tracking-wider">
+                <Briefcase size={14} />
+                <span>Información Principal y Foto</span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3.5 items-start">
+                {/* Cargador de imagen del servicio */}
+                <div className="w-24 h-24 shrink-0 rounded-xl border border-dashed border-[#D0D5DD] bg-[#FAFAFA] flex flex-col items-center justify-center relative overflow-hidden group">
+                  {isUploadingImage ? (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-[#FAFAFA]">
+                      <Loader2 size={18} className="animate-spin text-[#0B996F] mb-1" />
+                      <span className="text-[10px] text-[#696969] font-semibold">Cargando…</span>
+                    </div>
+                  ) : formData.imageUrl ? (
+                    <>
+                      <img src={formData.imageUrl} className="w-full h-full object-cover" alt="Imagen del servicio" />
+                      <div className="absolute inset-0 bg-black/60 text-white flex flex-col items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <label className="text-[11px] font-semibold hover:underline cursor-pointer">
+                          Cambiar
+                          <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setFormData(prev => ({ ...prev, imageUrl: '' }))}
+                          className="text-[10px] text-rose-200 hover:text-white font-semibold cursor-pointer"
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer p-2 text-center hover:bg-[#F0FDF4] transition-colors">
+                      <Image size={18} className="text-[#696969] mb-1" />
+                      <span className="text-[11px] font-semibold text-[#474747] leading-tight">Subir foto</span>
+                      <span className="text-[9px] text-[#94A3B8] mt-0.5">JPG / PNG</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+                    </label>
+                  )}
+                </div>
+
+                {/* Nombre + SKU */}
+                <div className="min-w-0 w-full flex-1 space-y-2.5">
+                  <div>
+                    <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Nombre del Servicio *</UiLabel>
+                    <UiInput
+                      type="text"
+                      name="name"
+                      required
+                      value={formData.name}
+                      onChange={handleInputChange}
+                      placeholder="Ej. Desarrollo Web / Soporte Técnico Mensual"
+                      iconPrefix={<Briefcase size={13} className="text-[var(--gray-10)]" />}
+                      size="2"
+                      className="w-full text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <UiLabel size="1" weight="bold" color="gray">Código / SKU *</UiLabel>
+                        <button
+                          type="button"
+                          onClick={handleGenerateSku}
+                          className="text-[10px] font-bold text-[#0B996F] hover:underline flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <Sparkles size={10} /> Auto SKU
+                        </button>
+                      </div>
+                      <UiInput
+                        type="text"
+                        name="sku"
+                        required
+                        value={formData.sku}
+                        onChange={handleInputChange}
+                        placeholder="Ej. SERV-1024"
+                        iconPrefix={<Tag size={13} className="text-[var(--gray-10)]" />}
+                        size="2"
+                        className="w-full font-mono uppercase text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <UiLabel size="1" weight="bold" color="gray">Categoría</UiLabel>
+                        {onOpenCategories && (
+                          <button
+                            type="button"
+                            onClick={onOpenCategories}
+                            className="text-[10px] font-semibold text-[#696969] hover:text-[#0B996F] cursor-pointer"
+                          >
+                            + Gestionar
+                          </button>
+                        )}
+                      </div>
+                      <UiSelect
+                        name="categoryId"
+                        value={formData.categoryId}
+                        onChange={handleInputChange}
+                        size="2"
+                        color="gray"
+                        className="w-full cursor-pointer text-xs"
+                      >
+                        <option value="">Sin Categoría</option>
+                        {categories.map(cat => (
+                          <option key={cat.id} value={cat.id}>{cat.name}</option>
+                        ))}
+                      </UiSelect>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Tarjeta 3: Operación, Entrega y Alcance */}
+            <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Unidad de Cobro</UiLabel>
+                  <UiSelect 
+                    name="unit" 
+                    value={formData.unit} 
+                    onChange={handleInputChange}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer text-xs"
+                  >
+                    <option value="servicio">Por Servicio</option>
+                    <option value="hora">Por Hora</option>
+                    <option value="proyecto">Por Proyecto</option>
+                    <option value="mes">Por Mes / Mensualidad</option>
+                    <option value="año">Por Año / Anualidad</option>
+                    <option value="licencia">Por Licencia</option>
+                    <option value="usuario">Por Usuario / Asiento</option>
+                    <option value="visita">Por Visita Técnica</option>
+                    <option value="paquete">Por Paquete / Combo</option>
+                  </UiSelect>
+                </div>
+
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Tiempo Estimado / Plazo</UiLabel>
+                  <UiInput
+                    type="text"
+                    name="estimatedDuration"
+                    value={formData.estimatedDuration}
+                    onChange={handleInputChange}
+                    placeholder="Ej. Inmediato, 24-48h, 5 días"
+                    iconPrefix={<Clock size={13} className="text-[var(--gray-10)]" />}
+                    size="2"
+                    className="w-full text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                  {formData.serviceKind === 'DIGITAL' 
+                    ? 'Formato de entrega / Plataforma (Opcional)' 
+                    : 'Lugar o modalidad de prestación (Opcional)'}
+                </UiLabel>
+                <UiInput
+                  type="text"
+                  name="deliveryFormat"
+                  value={formData.deliveryFormat}
+                  onChange={handleInputChange}
+                  placeholder={formData.serviceKind === 'DIGITAL' 
+                    ? "Ej. Credenciales por email, acceso a portal web, Google Meet" 
+                    : "Ej. En instalaciones del cliente, Taller central, Remoto"}
+                  size="2"
+                  className="w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Descripción y Alcance</UiLabel>
+                <UiTextarea
+                  name="description"
+                  value={formData.description}
+                  onChange={handleInputChange}
+                  placeholder="Detalla qué incluye el servicio, garantías y condiciones..."
+                  rows={2}
+                  className="w-full text-xs resize-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* ==================== COLUMNA DERECHA (5 cols) ==================== */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Tarjeta 4: Tarifas, Costos e IVA */}
+            <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3.5">
+              <div className="flex items-center gap-1.5 text-[#0B996F] font-bold text-[11px] uppercase tracking-wider">
+                <DollarSign size={14} />
+                <span>Tarifas, Costos e IVA (SRI)</span>
+              </div>
+
+              {/* Resumen PVP en vivo */}
+              <div className="p-3 rounded-xl bg-[#F0FDF4] border border-[#B3F4CB] flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#004227] block">PVP al Público</span>
+                  <div className="flex items-baseline gap-1.5 mt-0.5">
+                    <span className="text-xl font-extrabold font-mono text-[#004227]">${finalPriceWithTax.toFixed(2)}</span>
+                    <Badge variant="soft" color={formData.taxRate > 0 ? "green" : "gray"} size="1">
+                      {formData.taxRate > 0 ? `IVA ${formData.taxRate}%` : 'IVA 0%'}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="text-right text-[11px] space-y-0.5 text-[#474747]">
+                  <div>Neto: <strong className="font-mono text-[#1B1B1B]">${netPrice.toFixed(2)}</strong></div>
+                  <div>IVA: <strong className="font-mono text-[#1B1B1B]">${(finalPriceWithTax - netPrice).toFixed(2)}</strong></div>
+                  <div className="text-[#0B996F] font-semibold">Utilidad: ${(netPrice - formData.baseCost).toFixed(2)}</div>
+                </div>
+              </div>
+
+              {/* Grid 2x2 Costo / Margen / IVA / Modalidad */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Costo Base ($)</UiLabel>
+                  <UiInput
+                    type="number"
+                    name="baseCost"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={formData.baseCost}
+                    onChange={handleInputChange}
+                    iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
+                    size="2"
+                    className="w-full font-mono text-xs"
+                  />
+                </div>
+
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Margen (%)</UiLabel>
+                  <UiInput
+                    type="number"
+                    name="marginPercentage"
+                    min="0"
+                    step="1"
+                    required
+                    value={formData.marginPercentage}
+                    onChange={handleInputChange}
+                    iconPrefix={<Percent size={13} className="text-[var(--gray-10)]" />}
+                    size="2"
+                    className="w-full font-mono text-xs"
+                  />
+                </div>
+
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Tarifa IVA SRI</UiLabel>
+                  <UiSelect
+                    name="taxRate"
+                    value={formData.taxRate}
+                    onChange={handleInputChange}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer text-xs"
+                  >
+                    <option value={15}>IVA 15% (General)</option>
+                    <option value={5}>IVA 5%</option>
+                    <option value={0}>IVA 0% (Exento)</option>
+                  </UiSelect>
+                </div>
+
+                <div>
+                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">Modalidad de Precio</UiLabel>
+                  <UiSelect 
+                    name="tax_mode" 
+                    value={formData.tax_mode} 
+                    onChange={handleInputChange}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer text-xs"
+                  >
+                    <option value="EXCLUIDO">Precios sin IVA</option>
+                    <option value="INCLUIDO">Precios con IVA</option>
+                  </UiSelect>
+                </div>
+              </div>
+            </div>
+
+            {/* Tarjeta 5: Precios A / B / C compactos */}
+            <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[#474747] uppercase tracking-wider">
+                  Tarifas A / B / C
+                </span>
+                <span className="text-[10px] text-[#696969]">
+                  {formData.tax_mode === 'INCLUIDO' ? 'Valores con IVA incluido' : 'Valores sin IVA'}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {[
+                  { tier: 'A', label: 'Precio A (Principal)' },
+                  { tier: 'B', label: 'Precio B (Especial)' },
+                  { tier: 'C', label: 'Precio C (Corporativo)' }
+                ].map(({ tier, label }) => (
+                  <div key={tier} className="flex items-center justify-between gap-3">
+                    <UiLabel size="1" weight="bold" color="gray" className="shrink-0">
+                      {label}
+                    </UiLabel>
+                    <div className="w-32">
+                      <UiInput 
+                        type="number" 
+                        min="0" 
+                        step="0.01" 
+                        name={`price${tier}SinImpuesto`} 
+                        value={formData[`price${tier}SinImpuesto` as keyof typeof formData] || ''} 
+                        onChange={handleInputChange} 
+                        iconPrefix={<DollarSign size={12} className="text-[var(--gray-10)]" />}
+                        size="2"
+                        placeholder="0.00"
+                        className="w-full font-mono text-xs" 
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
 
         {/* Footer Actions */}
-        <UiBox className="pt-4 flex items-center justify-end gap-3 border-t border-[var(--gray-a4)]">
+        <UiBox className="pt-3 flex items-center justify-end gap-2.5 border-t border-[var(--gray-a4)]">
           <UiButton
             type="button"
             onClick={onClose}
@@ -555,7 +643,7 @@ export default function ServiceCreationForm({
               </>
             ) : (
               <>
-                <Save size={15} />
+                <Save size={14} />
                 {serviceToEdit?.id ? 'Guardar Cambios' : 'Registrar Servicio'}
               </>
             )}

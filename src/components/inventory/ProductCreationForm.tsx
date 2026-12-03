@@ -11,8 +11,8 @@ import {
 import { generateInternalEan13 } from '../../modules/warehouse/domain/barcodeUtils';
 import BarcodeScannerModal from '../../modules/warehouse/ui/BarcodeScannerModal';
 import { collection, getDocs, getDoc, doc, setDoc } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, appId, storage } from '../../firebase';
+import { db, appId } from '../../firebase';
+import { uploadCatalogImage } from '../../utils/imageUpload';
 import { productRepository } from '../../modules/inventory/repositories/ProductRepository';
 import { categoryBrandRepository } from '../../modules/inventory/repositories/CategoryBrandRepository';
 import { Category, Brand } from '../../modules/inventory/domain/schemas/category-brand.schema';
@@ -26,56 +26,6 @@ interface ProductCreationFormProps {
   isInline?: boolean;
   productToEdit?: any;
   showToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
-}
-
-function compressImageFile(file: File, maxWidth = 600, maxHeight = 600, quality = 0.82): Promise<{ blob: Blob; dataUrl: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new window.Image();
-      img.onload = () => {
-        let width = img.width;
-        let height = img.height;
-
-        if (width > maxWidth || height > maxHeight) {
-          if (width > height) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
-          } else {
-            width = Math.round((width * maxHeight) / height);
-            height = maxHeight;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          return reject(new Error('Canvas context not available'));
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-
-        canvas.toBlob(
-          (blob) => {
-            if (blob) {
-              resolve({ blob, dataUrl });
-            } else {
-              reject(new Error('Blob creation failed'));
-            }
-          },
-          'image/jpeg',
-          quality
-        );
-      };
-      img.onerror = () => reject(new Error('Image failed to load'));
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = () => reject(new Error('File reading failed'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export default function ProductCreationForm({ 
@@ -316,37 +266,30 @@ export default function ProductCreationForm({
     });
   };
 
-  // Image Upload with Client-Side Compression & Firebase Storage
+  // Image Upload: compresión en cliente + vista previa inmediata + subida segura con timeout y respaldo embebido
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      if (showToast) showToast('El archivo seleccionado debe ser una imagen', 'warning');
-      else alert('El archivo seleccionado debe ser una imagen');
-      return;
-    }
 
     setIsUploadingImage(true);
     try {
-      // 1. Comprimir en cliente a tamaño óptimo (< 50 KB)
-      const { blob, dataUrl } = await compressImageFile(file, 600, 600, 0.82);
-
-      // Mostrar vista previa inmediata
-      setFormData(prev => ({ ...prev, imageUrl: dataUrl }));
-
-      // 2. Subir el Blob comprimido a Firebase Storage
-      if (storage) {
-        const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-        const path = `artifacts/${appId}/inventory/products/${Date.now()}_${cleanName}`;
-        const sRef = storageRef(storage, path);
-        await uploadBytes(sRef, blob, { contentType: 'image/jpeg' });
-        const downloadUrl = await getDownloadURL(sRef);
-        setFormData(prev => ({ ...prev, imageUrl: downloadUrl }));
-        if (showToast) showToast('Foto de producto subida a la nube exitosamente', 'success');
-      }
+      const result = await uploadCatalogImage(file, {
+        folder: 'products',
+        onPreview: (previewUrl: string) => {
+          setFormData(prev => ({ ...prev, imageUrl: previewUrl }));
+        }
+      });
+      setFormData(prev => ({ ...prev, imageUrl: result.url }));
+      showToast?.(
+        result.source === 'storage'
+          ? 'Foto del producto subida correctamente.'
+          : 'Foto optimizada y cargada lista para guardar.',
+        'success'
+      );
     } catch (err: any) {
-      console.warn('Error subiendo imagen a Storage, usando respaldo comprimido:', err);
+      const msg = err?.message || 'No se pudo cargar la imagen. Prueba con JPG, PNG o WebP.';
+      showToast?.(msg, 'error');
     } finally {
       setIsUploadingImage(false);
     }
@@ -653,7 +596,7 @@ export default function ProductCreationForm({
 
   const formJSX = (
     <UiBox 
-      {...(isInline ? mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"w-full"}) : mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)"},"className":"relative w-full max-w-4xl max-h-[90vh] overflow-y-auto custom-scrollbar"}))}
+      {...(isInline ? mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"w-full max-w-6xl mx-auto"}) : mergeThemeProps({"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)"},"className":"relative w-full max-w-5xl max-h-[90vh] overflow-y-auto custom-scrollbar"}))}
     >
       {/* Header */}
       <UiBox className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--gray-a6)] bg-[var(--color-panel-solid)] sticky top-0 z-20">
@@ -801,120 +744,134 @@ export default function ProductCreationForm({
               </section>
             )}
 
-            {/* Información Básica Compacta */}
-            <UiBox className="space-y-3">
-              <div className="flex items-center gap-1.5 text-[var(--accent-9)] font-semibold text-xs uppercase tracking-wider">
-                <Box size={14} />
-                <span>Información Básica</span>
-              </div>
+            {/* LAYOUT COMPACTO EN 2 COLUMNAS (Izquierda: Identidad/Clasificación/Inventario · Derecha: Precios/IVA/Tarifas) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* ==================== COLUMNA IZQUIERDA (7 cols) ==================== */}
+              <div className="lg:col-span-7 space-y-4">
+                {/* Tarjeta 1: Identificación y Foto */}
+                <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3.5">
+                  <div className="flex items-center gap-1.5 text-[#0B996F] font-bold text-[11px] uppercase tracking-wider">
+                    <Box size={14} />
+                    <span>Identificación y Foto</span>
+                  </div>
 
-              <div className="flex flex-col sm:flex-row gap-4 items-start">
-                {/* Imagen del producto compacta */}
-                <div className="w-24 h-24 shrink-0 rounded-lg border border-dashed border-[var(--gray-a7)] bg-[var(--gray-2)] flex flex-col items-center justify-center relative overflow-hidden group">
-                  {isUploadingImage ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-[var(--gray-2)]">
-                      <Loader2 size={18} className="animate-spin text-[var(--blue-9)] mb-1" />
-                      <span className="text-[10px] text-[var(--gray-11)] font-medium">Subiendo...</span>
-                    </div>
-                  ) : formData.imageUrl ? (
-                    <>
-                      <img src={formData.imageUrl} className="w-full h-full object-cover" alt="Vista previa" />
-                      <button
-                        type="button"
-                        onClick={() => setFormData(prev => ({ ...prev, imageUrl: '' }))}
-                        className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-medium"
-                      >
-                        Quitar
-                      </button>
-                    </>
-                  ) : (
-                    <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer p-2 text-center hover:bg-[var(--gray-3)] transition-colors">
-                      <Image size={18} className="text-[var(--gray-10)] mb-1" />
-                      <span className="text-[11px] font-medium text-[var(--gray-11)] leading-tight">Foto</span>
-                      <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
-                    </label>
-                  )}
-                </div>
-
-                {/* Inputs principales */}
-                <div className="min-w-0 w-full flex-1 space-y-3 sm:w-auto">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                    {/* SKU / Código */}
-                    <div className="sm:col-span-4">
-                      <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                        Código / SKU *
-                      </UiLabel>
-                      <UiInput
-                        type="text"
-                        name="sku"
-                        required
-                        value={formData.sku}
-                        onChange={handleInputChange}
-                        placeholder="Ej. PROD-001"
-                        iconPrefix={<Tag size={13} className="text-[var(--gray-10)]" />}
-                        size="2"
-                        color="gray"
-                        className="w-full font-mono text-xs"
-                      />
+                  <div className="flex flex-col sm:flex-row gap-3.5 items-start">
+                    {/* Cargador de imagen compacto */}
+                    <div className="w-24 h-24 shrink-0 rounded-xl border border-dashed border-[#D0D5DD] bg-[#FAFAFA] flex flex-col items-center justify-center relative overflow-hidden group">
+                      {isUploadingImage ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-[#FAFAFA]">
+                          <Loader2 size={18} className="animate-spin text-[#0B996F] mb-1" />
+                          <span className="text-[10px] text-[#696969] font-semibold">Cargando…</span>
+                        </div>
+                      ) : formData.imageUrl && formData.imageUrl !== '/product.svg' ? (
+                        <>
+                          <img src={formData.imageUrl} className="w-full h-full object-cover" alt="Vista previa" />
+                          <div className="absolute inset-0 bg-black/60 text-white flex flex-col items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <label className="text-[11px] font-semibold hover:underline cursor-pointer">
+                              Cambiar
+                              <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, imageUrl: '' }))}
+                              className="text-[10px] text-rose-200 hover:text-white font-semibold cursor-pointer"
+                            >
+                              Quitar
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer p-2 text-center hover:bg-[#F0FDF4] transition-colors">
+                          <Image size={18} className="text-[#696969] mb-1" />
+                          <span className="text-[11px] font-semibold text-[#474747] leading-tight">Subir foto</span>
+                          <span className="text-[9px] text-[#94A3B8] mt-0.5">JPG / PNG</span>
+                          <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+                        </label>
+                      )}
                     </div>
 
-                    {/* Código de Barras (EAN / Code128) */}
-                    <div className="sm:col-span-4">
-                      <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                        Código de Barras (EAN / Code128)
-                      </UiLabel>
-                      <div className="flex items-center gap-1">
+                    {/* Nombre + SKU + Código de Barras */}
+                    <div className="min-w-0 w-full flex-1 space-y-2.5">
+                      <div>
+                        <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                          Nombre del Producto *
+                        </UiLabel>
                         <UiInput
                           type="text"
-                          name="codigoBarras"
-                          value={formData.codigoBarras || ''}
+                          name="name"
+                          required
+                          value={formData.name}
                           onChange={handleInputChange}
-                          placeholder="Escanea o genera EAN-13"
-                          iconPrefix={<ScanBarcode size={13} className="text-[var(--gray-10)]" />}
+                          placeholder="Ej. Martillo de Acero 16oz"
+                          iconPrefix={<Package size={13} className="text-[var(--gray-10)]" />}
                           size="2"
                           color="gray"
-                          className="flex-1 font-mono text-xs"
+                          className="w-full font-medium"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setFormData((prev: any) => ({ ...prev, codigoBarras: generateInternalEan13(prev.sku || prev.name) }))}
-                          className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 cursor-pointer"
-                          title="Generar código EAN-13 automático"
-                        >
-                          <Sparkles size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowBarcodeScanner(true)}
-                          className="h-8 px-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 cursor-pointer"
-                          title="Escanear código con lector USB o cámara"
-                        >
-                          <ScanBarcode size={13} />
-                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                            Código / SKU *
+                          </UiLabel>
+                          <UiInput
+                            type="text"
+                            name="sku"
+                            required
+                            value={formData.sku}
+                            onChange={handleInputChange}
+                            placeholder="Ej. PROD-001"
+                            iconPrefix={<Tag size={13} className="text-[var(--gray-10)]" />}
+                            size="2"
+                            color="gray"
+                            className="w-full font-mono text-xs"
+                          />
+                        </div>
+
+                        <div>
+                          <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                            Código de Barras (EAN / Code128)
+                          </UiLabel>
+                          <div className="flex items-center gap-1">
+                            <UiInput
+                              type="text"
+                              name="codigoBarras"
+                              value={formData.codigoBarras || ''}
+                              onChange={handleInputChange}
+                              placeholder="Escanea o genera"
+                              iconPrefix={<ScanBarcode size={13} className="text-[var(--gray-10)]" />}
+                              size="2"
+                              color="gray"
+                              className="flex-1 min-w-0 font-mono text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setFormData((prev: any) => ({ ...prev, codigoBarras: generateInternalEan13(prev.sku || prev.name) }))}
+                              className="h-8 w-8 rounded-lg border border-[#E3E3E3] bg-[#FAFAFA] hover:bg-[#F4F4F5] text-[#474747] flex items-center justify-center shrink-0 cursor-pointer"
+                              title="Generar código EAN-13 automático"
+                            >
+                              <Sparkles size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowBarcodeScanner(true)}
+                              className="h-8 w-8 rounded-lg border border-[#B3F4CB] bg-[#E8FEDF] hover:bg-[#d7facc] text-[#004227] flex items-center justify-center shrink-0 cursor-pointer"
+                              title="Escanear código con lector USB o cámara"
+                            >
+                              <ScanBarcode size={13} />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
+                  </div>
+                </div>
 
-                    {/* Nombre */}
-                    <div className="sm:col-span-4">
-                      <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                        Nombre del Producto *
-                      </UiLabel>
-                      <UiInput
-                        type="text"
-                        name="name"
-                        required
-                        value={formData.name}
-                        onChange={handleInputChange}
-                        placeholder="Ej. Martillo de Acero 16oz"
-                        iconPrefix={<Package size={13} className="text-[var(--gray-10)]" />}
-                        size="2"
-                        color="gray"
-                        className="w-full font-medium"
-                      />
-                    </div>
-
-                    {/* Categoría */}
-                    <div className="min-w-0 sm:col-span-6">
+                {/* Tarjeta 2: Clasificación y Descripción */}
+                <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
                       <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
                         Categoría
                       </UiLabel>
@@ -946,8 +903,7 @@ export default function ProductCreationForm({
                       </div>
                     </div>
 
-                    {/* Marca */}
-                    <div className="min-w-0 sm:col-span-6">
+                    <div className="min-w-0">
                       <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
                         Marca
                       </UiLabel>
@@ -978,463 +934,413 @@ export default function ProductCreationForm({
                         </UiButton>
                       </div>
                     </div>
+                  </div>
 
-                    {/* Descripción */}
-                    <div className="sm:col-span-12">
+                  <div>
+                    <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                      Descripción (Opcional)
+                    </UiLabel>
+                    <UiTextarea
+                      name="description"
+                      value={formData.description}
+                      onChange={handleInputChange}
+                      placeholder="Detalles adicionales, garantía, notas de entrega..."
+                      rows={2}
+                      size="2"
+                      color="gray"
+                      className="w-full resize-none py-1.5"
+                    />
+                  </div>
+                </div>
+
+                {/* Tarjeta 3: Control de Inventario y Promoción */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Tipo de Inventario */}
+                  <div className="p-3.5 rounded-xl border border-[#E3E3E3] bg-white space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#1B1B1B] flex items-center gap-1.5">
+                        <Box size={14} className="text-[#0B996F]" /> Tipo de Inventario
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, inventoryType: 'PHYSICAL' }))}
+                        className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          formData.inventoryType === 'PHYSICAL'
+                            ? 'border-[#0B996F] bg-[#E8FEDF] text-[#004227]'
+                            : 'border-[#E3E3E3] bg-[#FAFAFA] text-[#474747] hover:bg-[#F4F4F5]'
+                        }`}
+                      >
+                        <Box size={14} /> Físico
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, inventoryType: 'VIRTUAL' }))}
+                        className={`py-2 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          formData.inventoryType === 'VIRTUAL'
+                            ? 'border-[#0B996F] bg-[#E8FEDF] text-[#004227]'
+                            : 'border-[#E3E3E3] bg-[#FAFAFA] text-[#474747] hover:bg-[#F4F4F5]'
+                        }`}
+                      >
+                        <Layers size={14} /> Virtual
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#696969] leading-snug">
+                      {formData.inventoryType === 'PHYSICAL'
+                        ? 'Controla stock, compras y salidas en el Kardex.'
+                        : 'Sin control de unidades físicas en bodega.'}
+                    </p>
+                  </div>
+
+                  {/* Promociones y Descuentos */}
+                  <div className="p-3.5 rounded-xl border border-[#E3E3E3] bg-white space-y-2">
+                    <span className="text-xs font-bold text-[#1B1B1B] flex items-center gap-1.5">
+                      <Tag size={14} className="text-[#0B996F]" /> Promoción y Descuento
+                    </span>
+                    <UiSelect
+                      name="id_descuento_asociado"
+                      value={formData.id_descuento_asociado || ''}
+                      onChange={handleInputChange}
+                      size="2"
+                      color="gray"
+                      className="w-full text-xs"
+                    >
+                      <option value="">-- Sin Descuento Individual --</option>
+                      {discounts.map(d => (
+                        <option key={d.id} value={d.id}>
+                          {d.nombre} ({d.tipo_valor === 'PORCENTAJE' ? `${d.valor}%` : `$${d.valor}`})
+                        </option>
+                      ))}
+                    </UiSelect>
+
+                    {(() => {
+                      const activeCat = categories.find(c => c.id === formData.categoryId);
+                      if (activeCat && activeCat.id_descuento_asociado) {
+                        const disc = discounts.find(d => d.id === activeCat.id_descuento_asociado);
+                        if (disc) {
+                          return (
+                            <div className="text-[11px] text-[#474747] bg-[#FAFAFA] border border-[#E3E3E3] px-2 py-1 rounded-lg flex items-center justify-between gap-1">
+                              <span className="truncate">
+                                Heredado: <strong>{disc.nombre}</strong>
+                              </span>
+                              {formData.id_descuento_asociado && (
+                                <span className="text-amber-700 font-semibold text-[10px] shrink-0">
+                                  Prioridad Ind.
+                                </span>
+                              )}
+                            </div>
+                          );
+                        }
+                      }
+                      return (
+                        <p className="text-[11px] text-[#696969] leading-snug">
+                          Aplicación automática en POS y facturación.
+                        </p>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              {/* ==================== COLUMNA DERECHA (5 cols) ==================== */}
+              <div className="lg:col-span-5 space-y-4">
+                {/* Tarjeta 4: Precios, Costo e Impuestos */}
+                <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[#0B996F] font-bold text-[11px] uppercase tracking-wider">
+                      <DollarSign size={14} />
+                      <span>Precios, Costo e IVA</span>
+                    </div>
+                  </div>
+
+                  {/* Resumen en vivo compacto */}
+                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-[#F0FDF4] border border-[#B3F4CB] text-center">
+                    <div>
+                      <span className="text-[10px] font-semibold text-[#004227]/80 block">PVP Final</span>
+                      <span className="text-sm font-extrabold font-mono text-[#004227]">${priceIncludedTaxInput.toFixed(2)}</span>
+                    </div>
+                    <div className="border-x border-[#B3F4CB]">
+                      <span className="text-[10px] font-semibold text-[#004227]/80 block">IVA</span>
+                      <span className="text-sm font-bold font-mono text-[#1B1B1B]">${formData.ivaCalculated.toFixed(2)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-semibold text-[#004227]/80 block">Margen</span>
+                      <span className={`text-sm font-bold font-mono ${formData.marginPercentage >= 0 ? 'text-[#0B996F]' : 'text-[#D9306B]'}`}>
+                        {formData.baseCost > 0 ? `${formData.marginPercentage.toFixed(1)}%` : '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Grid 2x2 de IVA y Precios */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
                       <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                        Descripción (Opcional)
+                        Régimen de IVA
                       </UiLabel>
-                      <UiTextarea
-                        name="description"
-                        value={formData.description}
-                        onChange={handleInputChange}
-                        placeholder="Detalles adicionales, garantía, notas de entrega..."
-                        rows={1}
+                      <UiSelect
+                        name="tax_mode"
+                        value={formData.tax_mode}
+                        onChange={(e) => {
+                          const mode = e.target.value as 'EXCLUIDO' | 'INCLUIDO';
+                          setFormData(prev => ({ ...prev, tax_mode: mode }));
+                          syncPrices(mode, formData.tarifa_iva, formData.precio_sin_iva, formData.precio_con_iva, formData.baseCost);
+                        }}
                         size="2"
                         color="gray"
-                        className="w-full resize-none min-h-[34px] py-1.5"
+                        className="w-full text-xs"
+                      >
+                        <option value="EXCLUIDO">Excluye IVA</option>
+                        <option value="INCLUIDO">Incluye IVA</option>
+                      </UiSelect>
+                    </div>
+
+                    <div>
+                      <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
+                        Tarifa IVA (SRI)
+                      </UiLabel>
+                      <UiSelect
+                        name="tarifa_iva"
+                        value={formData.tarifa_iva}
+                        onChange={(e) => {
+                          const tarifa = parseFloat(e.target.value) || 0;
+                          setFormData(prev => ({ ...prev, tarifa_iva: tarifa, taxRate: tarifa * 100 }));
+                          syncPrices(formData.tax_mode, tarifa, formData.precio_sin_iva, formData.precio_con_iva, formData.baseCost);
+                        }}
+                        size="2"
+                        color="gray"
+                        className="w-full text-xs"
+                      >
+                        <option value="0.15">IVA 15% (General)</option>
+                        <option value="0.12">IVA 12%</option>
+                        <option value="0.05">IVA 5%</option>
+                        <option value="0">IVA 0% (Exento)</option>
+                      </UiSelect>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <UiLabel size="1" weight="bold" color="gray">Precio sin IVA *</UiLabel>
+                        {formData.tax_mode === 'INCLUIDO' && <span className="text-[10px] text-[#696969]">Auto</span>}
+                      </div>
+                      <UiInput
+                        type="number"
+                        min="0"
+                        step="0.0001"
+                        required
+                        disabled={formData.tax_mode === 'INCLUIDO'}
+                        value={formData.precio_sin_iva || ''}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value) || 0;
+                          setFormData(prev => ({ ...prev, precio_sin_iva: val }));
+                          syncPrices('EXCLUIDO', formData.tarifa_iva, val, formData.precio_con_iva, formData.baseCost);
+                        }}
+                        placeholder="0.00"
+                        iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
+                        size="2"
+                        color="gray"
+                        className="w-full font-mono text-xs"
                       />
                     </div>
-                  </div>
-                </div>
-              </div>
-            </UiBox>
 
-            {/* Gestión de Precios, Costo e Impuestos */}
-            <UiBox className="space-y-3 pt-1">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold text-xs uppercase tracking-wider">
-                  <DollarSign size={14} />
-                  <span>Precios, Costo e Impuestos</span>
-                </div>
-                {/* Píldora de métricas resumidas */}
-                <div className="flex items-center gap-3 text-xs bg-[var(--gray-2)] border border-[var(--gray-a5)] px-2.5 py-1 rounded-md">
-                  <span className="text-[var(--gray-11)]">
-                    IVA: <strong className="text-[var(--gray-12)] font-mono">${formData.ivaCalculated.toFixed(2)}</strong>
-                  </span>
-                  <span className="w-px h-3 bg-[var(--gray-a6)]" />
-                  <span className="text-[var(--gray-11)]">
-                    PVP Final: <strong className="text-emerald-600 dark:text-emerald-400 font-mono font-bold">${priceIncludedTaxInput.toFixed(2)}</strong>
-                  </span>
-                  {formData.baseCost > 0 && (
-                    <>
-                      <span className="w-px h-3 bg-[var(--gray-a6)]" />
-                      <span className="text-[var(--gray-11)]">
-                        Margen: <strong className={`font-mono font-bold ${formData.marginPercentage >= 0 ? 'text-blue-600 dark:text-blue-400' : 'text-red-500'}`}>{formData.marginPercentage.toFixed(1)}%</strong>
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                {/* 1. Régimen de IVA */}
-                <div>
-                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                    Régimen de IVA
-                  </UiLabel>
-                  <UiSelect
-                    name="tax_mode"
-                    value={formData.tax_mode}
-                    onChange={(e) => {
-                      const mode = e.target.value as 'EXCLUIDO' | 'INCLUIDO';
-                      setFormData(prev => ({ ...prev, tax_mode: mode }));
-                      syncPrices(mode, formData.tarifa_iva, formData.precio_sin_iva, formData.precio_con_iva, formData.baseCost);
-                    }}
-                    size="2"
-                    color="gray"
-                    className="w-full text-xs"
-                  >
-                    <option value="EXCLUIDO">Precio Excluye IVA</option>
-                    <option value="INCLUIDO">Precio Incluye IVA</option>
-                  </UiSelect>
-                </div>
-
-                {/* 2. Tarifa IVA (SRI) */}
-                <div>
-                  <UiLabel size="1" weight="bold" color="gray" className="block mb-1">
-                    Tarifa IVA (SRI)
-                  </UiLabel>
-                  <UiSelect
-                    name="tarifa_iva"
-                    value={formData.tarifa_iva}
-                    onChange={(e) => {
-                      const tarifa = parseFloat(e.target.value) || 0;
-                      setFormData(prev => ({ ...prev, tarifa_iva: tarifa, taxRate: tarifa * 100 }));
-                      syncPrices(formData.tax_mode, tarifa, formData.precio_sin_iva, formData.precio_con_iva, formData.baseCost);
-                    }}
-                    size="2"
-                    color="gray"
-                    className="w-full text-xs"
-                  >
-                    <option value="0.15">IVA 15% (General)</option>
-                    <option value="0.12">IVA 12%</option>
-                    <option value="0.05">IVA 5% (Construcción)</option>
-                    <option value="0">IVA 0% (Exento)</option>
-                  </UiSelect>
-                </div>
-
-                {/* 3. Precio sin IVA */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <UiLabel size="1" weight="bold" color="gray">
-                      Precio sin IVA *
-                    </UiLabel>
-                    {formData.tax_mode === 'INCLUIDO' && (
-                      <span className="text-[10px] text-[var(--gray-10)] font-medium">Auto</span>
-                    )}
-                  </div>
-                  <UiInput
-                    type="number"
-                    min="0"
-                    step="0.0001"
-                    required
-                    disabled={formData.tax_mode === 'INCLUIDO'}
-                    value={formData.precio_sin_iva || ''}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value) || 0;
-                      setFormData(prev => ({ ...prev, precio_sin_iva: val }));
-                      syncPrices('EXCLUIDO', formData.tarifa_iva, val, formData.precio_con_iva, formData.baseCost);
-                    }}
-                    iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
-                    size="2"
-                    color="gray"
-                    className="w-full font-mono text-xs"
-                  />
-                </div>
-
-                {/* 4. Precio con IVA */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <UiLabel size="1" weight="bold" color="gray">
-                      Precio con IVA *
-                    </UiLabel>
-                    {formData.tax_mode === 'EXCLUIDO' && (
-                      <span className="text-[10px] text-[var(--gray-10)] font-medium">Auto</span>
-                    )}
-                  </div>
-                  <UiInput
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    disabled={formData.tax_mode === 'EXCLUIDO'}
-                    value={formData.precio_con_iva || ''}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value) || 0;
-                      setFormData(prev => ({ ...prev, precio_con_iva: val }));
-                      syncPrices('INCLUIDO', formData.tarifa_iva, formData.precio_sin_iva, val, formData.baseCost);
-                    }}
-                    placeholder="0.00"
-                    iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
-                    size="2"
-                    color="gray"
-                    className="w-full font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400"
-                  />
-                </div>
-
-                {/* 5. Costo Base de Adquisición */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <UiLabel size="1" weight="bold" color="gray">
-                      Costo Base ($)
-                    </UiLabel>
-                    <span className="text-[10px] text-[var(--gray-10)] font-medium">Compra</span>
-                  </div>
-                  <UiInput
-                    type="number"
-                    name="baseCost"
-                    min="0"
-                    step="0.01"
-                    value={formData.baseCost || ''}
-                    onChange={(e) => {
-                      handleInputChange(e);
-                      const cost = parseFloat(e.target.value) || 0;
-                      syncPrices(formData.tax_mode, formData.tarifa_iva, formData.precio_sin_iva, formData.precio_con_iva, cost);
-                    }}
-                    placeholder="0.00"
-                    iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
-                    size="2"
-                    color="gray"
-                    className="w-full font-mono text-xs"
-                  />
-                </div>
-              </div>
-            </UiBox>
-
-            {/* Lista de Precios Adicionales */}
-            <UiBox className="space-y-2.5 pt-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[var(--gray-11)] uppercase tracking-wider">
-                  Lista de Precios Diferenciados
-                </span>
-                <span className="text-[11px] text-[var(--gray-10)]">
-                  Precios opcionales por volumen o fidelidad
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {/* Precio Base */}
-                <div className="p-3 rounded-lg border border-[var(--gray-a6)] bg-[var(--gray-2)] min-h-[105px] flex flex-col justify-between">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--gray-12)]">Precio Base</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--gray-4)] text-[var(--gray-11)] font-medium">Principal</span>
-                  </div>
-                  <div className="space-y-1 mt-2">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="text-[var(--gray-10)]">Sin IVA:</span>
-                      <span className="font-mono text-[var(--gray-12)]">${formData.priceWithoutTax.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="text-[var(--gray-10)]">Con IVA:</span>
-                      <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">${priceIncludedTaxInput.toFixed(2)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Precio A */}
-                <div className={`p-3 rounded-lg border min-h-[105px] flex flex-col justify-between transition-colors ${hasPriceA ? 'border-[var(--gray-a7)] bg-[var(--color-panel-solid)]' : 'border-[var(--gray-a5)] bg-[var(--gray-2)]/60 opacity-75'}`}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--gray-12)]">Precio A (Mayorista)</span>
-                    <input
-                      type="checkbox"
-                      checked={hasPriceA}
-                      onChange={(e) => {
-                        setHasPriceA(e.target.checked);
-                        if (!e.target.checked) {
-                          setFormData(prev => ({ ...prev, priceA: 0, priceASinImpuesto: 0 }));
-                        }
-                      }}
-                      className="w-3.5 h-3.5 rounded accent-[var(--accent-9)] cursor-pointer"
-                    />
-                  </div>
-                  {hasPriceA ? (
-                    <div className="space-y-1.5 mt-1.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <UiLabel size="1" weight="bold" color="gray">Precio con IVA *</UiLabel>
+                        {formData.tax_mode === 'EXCLUIDO' && <span className="text-[10px] text-[#696969]">Auto</span>}
+                      </div>
                       <UiInput
                         type="number"
                         min="0"
                         step="0.01"
-                        placeholder="Con IVA"
-                        value={formData.priceA || ''}
+                        required
+                        disabled={formData.tax_mode === 'EXCLUIDO'}
+                        value={formData.precio_con_iva || ''}
                         onChange={(e) => {
                           const val = parseFloat(e.target.value) || 0;
-                          const priceSin = val / (1 + formData.taxRate / 100);
-                          setFormData(prev => ({ 
-                            ...prev, 
-                            priceA: val, 
-                            priceASinImpuesto: parseFloat(priceSin.toFixed(2)) 
-                          }));
+                          setFormData(prev => ({ ...prev, precio_con_iva: val }));
+                          syncPrices('INCLUIDO', formData.tarifa_iva, formData.precio_sin_iva, val, formData.baseCost);
                         }}
-                        iconPrefix={<DollarSign size={12} className="text-[var(--gray-10)]" />}
-                        size="1"
+                        placeholder="0.00"
+                        iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
+                        size="2"
                         color="gray"
-                        className="w-full font-mono text-xs"
+                        className="w-full font-mono text-xs font-semibold text-[#004227]"
                       />
-                      <div className="flex justify-between items-center text-[11px] text-[var(--gray-10)]">
-                        <span>Sin IVA:</span>
-                        <span className="font-mono text-[var(--gray-11)]">${(formData.priceASinImpuesto || 0).toFixed(2)}</span>
-                      </div>
                     </div>
-                  ) : (
-                    <div className="text-[11px] text-[var(--gray-10)] italic text-center py-3">
-                      Desactivado
-                    </div>
-                  )}
-                </div>
+                  </div>
 
-                {/* Precio B */}
-                <div className={`p-3 rounded-lg border min-h-[105px] flex flex-col justify-between transition-colors ${hasPriceB ? 'border-[var(--gray-a7)] bg-[var(--color-panel-solid)]' : 'border-[var(--gray-a5)] bg-[var(--gray-2)]/60 opacity-75'}`}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--gray-12)]">Precio B (Especial)</span>
-                    <input
-                      type="checkbox"
-                      checked={hasPriceB}
+                  {/* Costo Base */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <UiLabel size="1" weight="bold" color="gray">Costo Base de Compra ($)</UiLabel>
+                      <span className="text-[10px] text-[#696969]">Referencia para utilidad y Kardex</span>
+                    </div>
+                    <UiInput
+                      type="number"
+                      name="baseCost"
+                      min="0"
+                      step="0.01"
+                      value={formData.baseCost || ''}
                       onChange={(e) => {
-                        setHasPriceB(e.target.checked);
-                        if (!e.target.checked) {
-                          setFormData(prev => ({ ...prev, priceB: 0, priceBSinImpuesto: 0 }));
-                        }
+                        handleInputChange(e);
+                        const cost = parseFloat(e.target.value) || 0;
+                        syncPrices(formData.tax_mode, formData.tarifa_iva, formData.precio_sin_iva, formData.precio_con_iva, cost);
                       }}
-                      className="w-3.5 h-3.5 rounded accent-[var(--accent-9)] cursor-pointer"
+                      placeholder="0.00"
+                      iconPrefix={<DollarSign size={13} className="text-[var(--gray-10)]" />}
+                      size="2"
+                      color="gray"
+                      className="w-full font-mono text-xs"
                     />
                   </div>
-                  {hasPriceB ? (
-                    <div className="space-y-1.5 mt-1.5">
-                      <UiInput
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Con IVA"
-                        value={formData.priceB || ''}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
-                          const priceSin = val / (1 + formData.taxRate / 100);
-                          setFormData(prev => ({ 
-                            ...prev, 
-                            priceB: val, 
-                            priceBSinImpuesto: parseFloat(priceSin.toFixed(2)) 
-                          }));
-                        }}
-                        iconPrefix={<DollarSign size={12} className="text-[var(--gray-10)]" />}
-                        size="1"
-                        color="gray"
-                        className="w-full font-mono text-xs"
-                      />
-                      <div className="flex justify-between items-center text-[11px] text-[var(--gray-10)]">
-                        <span>Sin IVA:</span>
-                        <span className="font-mono text-[var(--gray-11)]">${(formData.priceBSinImpuesto || 0).toFixed(2)}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-[var(--gray-10)] italic text-center py-3">
-                      Desactivado
-                    </div>
-                  )}
                 </div>
 
-                {/* Precio C */}
-                <div className={`p-3 rounded-lg border min-h-[105px] flex flex-col justify-between transition-colors ${hasPriceC ? 'border-[var(--gray-a7)] bg-[var(--color-panel-solid)]' : 'border-[var(--gray-a5)] bg-[var(--gray-2)]/60 opacity-75'}`}>
+                {/* Tarjeta 5: Precios Diferenciados (A / B / C) — Compactos en filas */}
+                <div className="p-4 rounded-xl border border-[#E3E3E3] bg-white space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--gray-12)]">Precio C (Distribuidor)</span>
-                    <input
-                      type="checkbox"
-                      checked={hasPriceC}
-                      onChange={(e) => {
-                        setHasPriceC(e.target.checked);
-                        if (!e.target.checked) {
-                          setFormData(prev => ({ ...prev, priceC: 0, priceCSinImpuesto: 0 }));
-                        }
-                      }}
-                      className="w-3.5 h-3.5 rounded accent-[var(--accent-9)] cursor-pointer"
-                    />
+                    <span className="text-[11px] font-bold text-[#474747] uppercase tracking-wider">
+                      Precios Diferenciados
+                    </span>
+                    <span className="text-[10px] text-[#696969]">Opcional (volumen / fidelidad)</span>
                   </div>
-                  {hasPriceC ? (
-                    <div className="space-y-1.5 mt-1.5">
-                      <UiInput
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Con IVA"
-                        value={formData.priceC || ''}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
-                          const priceSin = val / (1 + formData.taxRate / 100);
-                          setFormData(prev => ({ 
-                            ...prev, 
-                            priceC: val, 
-                            priceCSinImpuesto: parseFloat(priceSin.toFixed(2)) 
-                          }));
-                        }}
-                        iconPrefix={<DollarSign size={12} className="text-[var(--gray-10)]" />}
-                        size="1"
-                        color="gray"
-                        className="w-full font-mono text-xs"
-                      />
-                      <div className="flex justify-between items-center text-[11px] text-[var(--gray-10)]">
-                        <span>Sin IVA:</span>
-                        <span className="font-mono text-[var(--gray-11)]">${(formData.priceCSinImpuesto || 0).toFixed(2)}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-[var(--gray-10)] italic text-center py-3">
-                      Desactivado
-                    </div>
-                  )}
-                </div>
-              </div>
-            </UiBox>
 
-            {/* Inventario y Promociones */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-              {/* Tipo de Inventario */}
-              <div className="p-3.5 rounded-lg border border-[var(--gray-a6)] bg-[var(--gray-2)]/40 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--gray-12)] flex items-center gap-1.5">
-                    <Box size={14} className="text-[var(--accent-9)]" /> Tipo de Inventario
-                  </span>
-                  <span className="text-[11px] text-[var(--gray-10)]">Control de existencias</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, inventoryType: 'PHYSICAL' }))}
-                    className={`py-2 px-3 rounded-md border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
-                      formData.inventoryType === 'PHYSICAL'
-                        ? 'border-[var(--accent-9)] bg-[var(--accent-3)] text-[var(--accent-11)] ring-1 ring-[var(--accent-9)]'
-                        : 'border-[var(--gray-a6)] bg-[var(--color-panel-solid)] text-[var(--gray-11)] hover:bg-[var(--gray-3)]'
-                    }`}
-                  >
-                    <Box size={15} /> Físico (Kardex)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, inventoryType: 'VIRTUAL' }))}
-                    className={`py-2 px-3 rounded-md border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
-                      formData.inventoryType === 'VIRTUAL'
-                        ? 'border-[var(--accent-9)] bg-[var(--accent-3)] text-[var(--accent-11)] ring-1 ring-[var(--accent-9)]'
-                        : 'border-[var(--gray-a6)] bg-[var(--color-panel-solid)] text-[var(--gray-11)] hover:bg-[var(--gray-3)]'
-                    }`}
-                  >
-                    <Layers size={15} /> Virtual (Sin stock)
-                  </button>
-                </div>
-                <p className="text-[11px] text-[var(--gray-10)] leading-tight">
-                  {formData.inventoryType === 'PHYSICAL'
-                    ? 'El producto controlará entradas, salidas y existencias en el Kardex.'
-                    : 'Servicios, productos digitales o artículos que no requieren control de unidades.'}
-                </p>
-              </div>
-
-              {/* Promociones y Descuentos */}
-              <div className="p-3.5 rounded-lg border border-[var(--gray-a6)] bg-[var(--gray-2)]/40 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--gray-12)] flex items-center gap-1.5">
-                    <Tag size={14} className="text-blue-500" /> Promoción y Descuento
-                  </span>
-                  <span className="text-[11px] text-[var(--gray-10)]">Aplicación automática</span>
-                </div>
-                <UiSelect
-                  name="id_descuento_asociado"
-                  value={formData.id_descuento_asociado || ''}
-                  onChange={handleInputChange}
-                  size="2"
-                  color="gray"
-                  className="w-full text-xs"
-                >
-                  <option value="">-- Sin Descuento Individual --</option>
-                  {discounts.map(d => (
-                    <option key={d.id} value={d.id}>
-                      {d.nombre} ({d.tipo_valor === 'PORCENTAJE' ? `${d.valor}%` : `$${d.valor}`})
-                    </option>
-                  ))}
-                </UiSelect>
-
-                {/* Info de Categoría */}
-                {(() => {
-                  const activeCat = categories.find(c => c.id === formData.categoryId);
-                  if (activeCat && activeCat.id_descuento_asociado) {
-                    const disc = discounts.find(d => d.id === activeCat.id_descuento_asociado);
-                    if (disc) {
-                      return (
-                        <div className="text-[11px] text-[var(--gray-11)] bg-[var(--gray-3)] p-1.5 rounded flex items-center justify-between">
-                          <span className="flex items-center gap-1">
-                            <Tag size={11} className="text-red-500" /> Heredado: <strong>{disc.nombre}</strong> ({activeCat.name})
+                  <div className="divide-y divide-[#EFEFEF] border border-[#EFEFEF] rounded-xl overflow-hidden">
+                    {/* Precio A */}
+                    <div className={`px-3 py-2 flex items-center justify-between gap-2 ${hasPriceA ? 'bg-white' : 'bg-[#FAFAFA]'}`}>
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={hasPriceA}
+                          onChange={(e) => {
+                            setHasPriceA(e.target.checked);
+                            if (!e.target.checked) {
+                              setFormData(prev => ({ ...prev, priceA: 0, priceASinImpuesto: 0 }));
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-[#0B996F] cursor-pointer"
+                        />
+                        <span className="text-xs font-semibold text-[#1B1B1B]">Precio A <span className="text-[#696969] font-normal">(Mayorista)</span></span>
+                      </label>
+                      {hasPriceA ? (
+                        <div className="flex items-center gap-2">
+                          <div className="w-24">
+                            <UiInput
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Con IVA"
+                              value={formData.priceA || ''}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
+                                const priceSin = val / (1 + formData.taxRate / 100);
+                                setFormData(prev => ({ ...prev, priceA: val, priceASinImpuesto: parseFloat(priceSin.toFixed(2)) }));
+                              }}
+                              iconPrefix={<DollarSign size={11} className="text-[var(--gray-10)]" />}
+                              size="1"
+                              color="gray"
+                              className="w-full font-mono text-xs"
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono text-[#696969] w-16 text-right">
+                            ${(formData.priceASinImpuesto || 0).toFixed(2)} s/IVA
                           </span>
-                          {formData.id_descuento_asociado && (
-                            <span className="text-amber-600 dark:text-amber-400 font-medium text-[10px]">
-                              Prioridad: Individual
-                            </span>
-                          )}
                         </div>
-                      );
-                    }
-                  }
-                  return (
-                    <p className="text-[11px] text-[var(--gray-10)] leading-tight">
-                      Se aplicará de forma automática en el POS y facturación electrónica.
-                    </p>
-                  );
-                })()}
+                      ) : (
+                        <span className="text-[11px] text-[#94A3B8]">Desactivado</span>
+                      )}
+                    </div>
+
+                    {/* Precio B */}
+                    <div className={`px-3 py-2 flex items-center justify-between gap-2 ${hasPriceB ? 'bg-white' : 'bg-[#FAFAFA]'}`}>
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={hasPriceB}
+                          onChange={(e) => {
+                            setHasPriceB(e.target.checked);
+                            if (!e.target.checked) {
+                              setFormData(prev => ({ ...prev, priceB: 0, priceBSinImpuesto: 0 }));
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-[#0B996F] cursor-pointer"
+                        />
+                        <span className="text-xs font-semibold text-[#1B1B1B]">Precio B <span className="text-[#696969] font-normal">(Especial)</span></span>
+                      </label>
+                      {hasPriceB ? (
+                        <div className="flex items-center gap-2">
+                          <div className="w-24">
+                            <UiInput
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Con IVA"
+                              value={formData.priceB || ''}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
+                                const priceSin = val / (1 + formData.taxRate / 100);
+                                setFormData(prev => ({ ...prev, priceB: val, priceBSinImpuesto: parseFloat(priceSin.toFixed(2)) }));
+                              }}
+                              iconPrefix={<DollarSign size={11} className="text-[var(--gray-10)]" />}
+                              size="1"
+                              color="gray"
+                              className="w-full font-mono text-xs"
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono text-[#696969] w-16 text-right">
+                            ${(formData.priceBSinImpuesto || 0).toFixed(2)} s/IVA
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#94A3B8]">Desactivado</span>
+                      )}
+                    </div>
+
+                    {/* Precio C */}
+                    <div className={`px-3 py-2 flex items-center justify-between gap-2 ${hasPriceC ? 'bg-white' : 'bg-[#FAFAFA]'}`}>
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={hasPriceC}
+                          onChange={(e) => {
+                            setHasPriceC(e.target.checked);
+                            if (!e.target.checked) {
+                              setFormData(prev => ({ ...prev, priceC: 0, priceCSinImpuesto: 0 }));
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-[#0B996F] cursor-pointer"
+                        />
+                        <span className="text-xs font-semibold text-[#1B1B1B]">Precio C <span className="text-[#696969] font-normal">(Distrib.)</span></span>
+                      </label>
+                      {hasPriceC ? (
+                        <div className="flex items-center gap-2">
+                          <div className="w-24">
+                            <UiInput
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Con IVA"
+                              value={formData.priceC || ''}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
+                                const priceSin = val / (1 + formData.taxRate / 100);
+                                setFormData(prev => ({ ...prev, priceC: val, priceCSinImpuesto: parseFloat(priceSin.toFixed(2)) }));
+                              }}
+                              iconPrefix={<DollarSign size={11} className="text-[var(--gray-10)]" />}
+                              size="1"
+                              color="gray"
+                              className="w-full font-mono text-xs"
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono text-[#696969] w-16 text-right">
+                            ${(formData.priceCSinImpuesto || 0).toFixed(2)} s/IVA
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#94A3B8]">Desactivado</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 

@@ -817,6 +817,7 @@ export default function InventoryModule({ initialSubTab, transactions = [], comp
                   key={editingProduct?.id || 'new-service'}
                   isInline={true}
                   serviceToEdit={editingProduct}
+                  showToast={showToast}
                   onClose={() => {
                     setInlineFormMode(null);
                     setEditingProduct(null);
