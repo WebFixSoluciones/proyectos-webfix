@@ -32,6 +32,7 @@ import {
   mergeCatalogProducts,
   normalizeCashMovement,
 } from '../../utils/posCashHelpers';
+import { calculateQuoteSummary } from '../../utils/quoteHelpers';
 
 function sanitizeData(obj) {
   if (obj === null || obj === undefined) return null;
@@ -1644,28 +1645,30 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
       showToast("Agrega productos al carrito para realizar una cotización", "error");
       return;
     }
-    
+
     setIsProcessing(true);
     try {
-      const docId = `quote_${new Date().getTime()}`;
+      const docId = `quote_${Date.now()}`;
       const validDate = new Date();
       validDate.setDate(validDate.getDate() + 15);
-      
+      const summary = calculateQuoteSummary(cart, products, selectedGeneralDiscount);
+
       const finalQuote = {
         id: docId,
-        quoteNumber: `COT-${new Date().getFullYear()}-${String(new Date().getTime()).slice(-4)}`,
+        quoteNumber: `COT-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
         date: getEcuadorDateString(),
         validUntil: getEcuadorDateString(validDate),
         thirdPartyId: selectedClientId || '',
-        items: cart,
-        subtotal: Number(getSubtotalWithDiscount().toFixed(2)),
-        ivaValor: Number(getIva().toFixed(2)),
-        total: Number(getTotal().toFixed(2)),
+        items: summary.items,
+        subtotal: summary.subtotalNeto,
+        descuentoValor: summary.descuentosTotal,
+        ivaValor: summary.ivaValor,
+        total: summary.total,
         status: 'borrador',
         isPOS: true,
         updatedAt: new Date().toISOString()
       };
-      
+
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'finances_quotes', docId), sanitizeData(finalQuote));
       showToast("Cotización POS registrada con éxito", "success");
       setCart([]);

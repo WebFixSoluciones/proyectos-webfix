@@ -13,7 +13,9 @@ import {
 import { getEcuadorDateString, consultarAutorizacionSRI } from '../../services/sriService';
 import { parsePurchaseInvoiceXml } from '../../services/purchaseXml';
 import { analizarComprobanteConGemini, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
-import { db, storage, appId } from '../../firebase';
+import { db, storage, appId, getAppId } from '../../firebase';
+import { doc as fsDoc, setDoc as fsSetDoc } from 'firebase/firestore';
+import { buildSaleFromQuote } from '../../utils/quoteHelpers';
 import ValidacionesView from './ValidacionesView';
 import FinanceDashboard from './FinanceDashboard';
 import TransactionsView from './TransactionsView';
@@ -101,7 +103,25 @@ export default function FinanceModule({
     setEditingTx(null);
     if (!fromCheckout) setSubTabVentas('resumen_ventas');
   };
-  const transactionSaved = data => { 
+  const transactionSaved = data => {
+    // Si la venta provino de una cotización, marcar la cotización como 'facturado' automáticamente
+    const sourceQuoteId = data?.sourceQuoteId || editingTx?.sourceQuoteId;
+    if (sourceQuoteId && data && data.id && data.sriStatus !== 'borrador' && db) {
+      const targetTenant = getAppId() || appId;
+      fsSetDoc(
+        fsDoc(db, 'artifacts', targetTenant, 'public', 'data', 'finances_quotes', sourceQuoteId),
+        {
+          status: 'facturado',
+          convertedTransactionId: data.id,
+          convertedDocumentNumber: data.documentNumber || '',
+          convertedDocumentType: data.documentType || 'factura',
+          convertedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      ).catch((err) => console.error('Error marcando cotización como facturada:', err));
+    }
+
     if (checkoutResolver.current) { 
       const fromPos = Boolean(editingTx?.isPOS || editingTx?.posCheckoutOrigin || subTabVentas === 'pos');
       checkoutResolver.current(data); 
@@ -303,29 +323,12 @@ export default function FinanceModule({
     }
   };
 
-  // Convertir cotización a Factura
-  const handlePromoteToInvoice = (quote) => {
-    const prefilled = {
-      id: '',
-      type: 'ingreso',
+  // Convertir cotización a Factura Electrónica o Nota de Venta (preserva tax_mode, descuentos y sourceQuoteId)
+  const handlePromoteToInvoice = (quote, targetDocType = 'factura') => {
+    const prefilled = buildSaleFromQuote(quote, products, {
+      documentType: targetDocType,
       date: getEcuadorDateString(),
-      documentType: 'factura',
-      thirdPartyId: quote.thirdPartyId,
-      category: 'ventas',
-      currency: 'USD',
-      baseImponible: Number(quote.subtotal),
-      ivaPorcentaje: 15,
-      ivaValor: Number(quote.ivaValor),
-      retencionFuente: 0,
-      retencionIva: 0,
-      total: Number(quote.total),
-      paymentMethod: 'transferencia',
-      paymentStatus: 'pendiente',
-      sriStatus: 'pendiente',
-      items: quote.items || [],
-      isPromotedFromQuote: true,
-      quoteNumber: quote.quoteNumber
-    };
+    });
     handleOpenFormModal(prefilled);
     setActiveTab('ventas');
     setSubTabVentas('resumen_ventas');
