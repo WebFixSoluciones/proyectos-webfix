@@ -65,7 +65,7 @@ const getProductImageUrl = (p) => {
   return url;
 };
 
-const BarcodeScannerIcon = ({ className = {"style":{"color":"var(--blue-11)"},"className":"shrink-0"}, size = 18 }) => (
+const BarcodeScannerIcon = ({ className = "text-[#0B996F] shrink-0", size = 18 }) => (
   <svg 
     width={size} 
     height={size} 
@@ -1776,130 +1776,114 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
     }
   }
 
-  // PANTALLA 2: POS PRINCIPAL EN PANTALLA COMPLETA
+  // PANTALLA 2: POS PRINCIPAL EN PANTALLA COMPLETA (Brevo UI Kit)
   return createPortal(
-    <UiBox {...{"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-11)"},"className":"fixed inset-0 z-[100] flex flex-col overflow-hidden animate-in fade-in duration-300"}}>
-      
-      {/* CSS Reset para eliminar bordes de foco del buscador en cualquier navegador */}
+    <UiBox className="fixed inset-0 z-[100] flex flex-col overflow-hidden bg-[#F7F9F8] text-[#111827] animate-in fade-in duration-200">
 
-      
-      {/* TOP HEADER POS */}
-      <UiBox 
-        {...{"style":{"color":"var(--gray-11)"},"className":"h-auto md:h-16 py-3 md:py-0 px-4 flex flex-col md:flex-row items-center justify-between shrink-0 gap-4 relative z-30"}}
-        style={{ backgroundColor: 'color-mix(in srgb, var(--primary) 10%, transparent)' }}
-      >
-        
-        {/* Left Area: matches products catalog width */}
-        <UiBox {...{"className":"flex-1 flex items-center gap-2.5 w-full"}}>
+      {/* TOP HEADER POS (Estilo Brevo limpio) */}
+      <div className="h-auto md:h-16 py-2.5 md:py-0 px-3 sm:px-4 bg-white border-b border-[#E3E3E3] flex flex-col md:flex-row items-center justify-between shrink-0 gap-2.5 md:gap-4 relative z-30">
+
+        {/* Left Area: buscador de productos y cliente */}
+        <div className="flex-1 flex items-center gap-2 w-full min-w-0">
           {/* Buscar Producto, Código */}
-          <UiBox {...{"className":"flex-[1.4] relative"}}>
-            <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex items-center gap-2 px-3.5 h-10 w-full"}}>
-              <BarcodeScannerIcon {...{"style":{"color":"var(--blue-12)"},"className":"shrink-0"}} size={18} />
-              <UiInput
-                type="text" 
+          <div className="flex-[1.4] relative min-w-0">
+            <div className="flex items-center gap-2 px-3 h-10 w-full rounded-xl bg-[#F7F9F8] border border-[#E3E3E3] focus-within:bg-white focus-within:border-[#0B996F] transition-colors">
+              <BarcodeScannerIcon className="text-[#0B996F] shrink-0" size={18} />
+              <input
+                type="text"
                 id="pos-search-input"
-                placeholder="Producto, Nombre, Código" 
+                placeholder="Buscar producto, nombre, SKU o código de barras..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
-                {...{"size":"2","color":"gray","className":"w-full"}}
-                style={{ outline: 'none', border: 'none', boxShadow: 'none' }}
+                className="w-full bg-transparent text-sm text-[#111827] placeholder:text-[#9CA3AF] outline-none border-none"
               />
               {searchTerm && (
-                <UiButton iconOnly
+                <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  {...{"color":"gray"}}
+                  className="p-1 rounded-md text-[#6B7280] hover:text-[#111827] hover:bg-[#E5E7EB]/60 cursor-pointer bg-transparent border-none"
+                  title="Limpiar búsqueda"
                 >
                   <X size={14} />
-                </UiButton>
+                </button>
               )}
-            </UiCard>
-          </UiBox>
+            </div>
+          </div>
 
           {/* Cliente, Nombre, RUC */}
-          <UiBox {...{"className":"flex-1 relative client-search-container"}}>
+          <div className="flex-1 relative client-search-container min-w-0">
             {selectedClientId ? (
-              <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"flex items-center justify-between px-3.5 h-10"}}>
-                <UiBox {...{"className":"flex items-center gap-2 min-w-0"}}>
-                  <User size={16} {...{"style":{"color":"var(--blue-12)"},"className":"shrink-0"}} />
-                  <UiText {...{"size":"2","weight":"bold","className":"truncate max-w-[160px]"}}>
+              <div className="flex items-center justify-between gap-2 px-3 h-10 rounded-xl bg-[#E8FEDF]/60 border border-[#B3F4CB] text-[#004227]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <User size={15} className="text-[#0B996F] shrink-0" />
+                  <span className="text-xs font-bold truncate max-w-[160px]">
                     {getSelectedClient().name}
-                  </UiText>
-                  <UiText {...{"size":"1","color":"gray","weight":"regular"}}>
+                  </span>
+                  <span className="text-[11px] font-mono text-[#004227]/75 hidden sm:inline shrink-0">
                     ({getSelectedClient().ruc})
-                  </UiText>
-                </UiBox>
-                <UiButton iconOnly
+                  </span>
+                </div>
+                <button
                   type="button"
                   onClick={() => {
                     setSelectedClientId('');
                     setClientSearchTerm('');
                   }}
-                  {...{"color":"gray"}}
+                  className="p-1 rounded-md text-[#004227]/70 hover:text-[#004227] hover:bg-[#B3F4CB]/50 cursor-pointer bg-transparent border-none shrink-0"
                   title="Quitar Cliente"
                 >
-                  <X size={15} />
-                </UiButton>
-              </UiCard>
+                  <X size={14} />
+                </button>
+              </div>
             ) : (
-              <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex items-center gap-2 px-3.5 h-10"}}>
-                <Search size={16} {...{"style":{"color":"var(--blue-12)"},"className":"shrink-0"}} />
-                <UiInput
+              <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-[#F7F9F8] border border-[#E3E3E3] focus-within:bg-white focus-within:border-[#0B996F] transition-colors">
+                <Search size={15} className="text-[#0B996F] shrink-0" />
+                <input
                   id="pos-client-search"
                   type="text"
-                  placeholder="Cliente, Nombre, RUC"
+                  placeholder="Cliente, nombre o RUC..."
                   value={clientSearchTerm}
                   onChange={e => {
                     setClientSearchTerm(e.target.value);
                     setIsClientDropdownOpen(true);
                   }}
                   onFocus={() => setIsClientDropdownOpen(true)}
-                  {...{"size":"2","color":"gray","className":"w-full"}}
-                  style={{ outline: 'none', border: 'none', boxShadow: 'none' }}
+                  className="w-full bg-transparent text-sm text-[#111827] placeholder:text-[#9CA3AF] outline-none border-none"
                 />
                 {clientSearchTerm && (
-                  <UiButton iconOnly
+                  <button
                     type="button"
                     onClick={() => {
                       setClientSearchTerm('');
                       setIsClientDropdownOpen(false);
                     }}
-                    {...{"color":"gray"}}
+                    className="p-1 rounded-md text-[#6B7280] hover:text-[#111827] cursor-pointer bg-transparent border-none"
                   >
                     <X size={14} />
-                  </UiButton>
+                  </button>
                 )}
-              </UiCard>
+              </div>
             )}
-            
+
             {/* Dropdown de Clientes */}
             {isClientDropdownOpen && clientSearchTerm && (
-              <UiBox 
-                style={{
-                  borderRadius: 'var(--radius-3)',
-                  border: '1px solid var(--gray-a6)',
-                  backgroundColor: 'var(--color-panel-solid)',
-                  boxShadow: 'var(--shadow-3)',
-                  zIndex: 50
-                }}
-                className="absolute left-0 right-0 top-11 max-h-56 overflow-y-auto z-50 custom-scrollbar divide-y divide-[var(--gray-a4)]"
-              >
+              <div className="absolute left-0 right-0 top-11 max-h-60 overflow-y-auto z-50 rounded-xl border border-[#E3E3E3] bg-white shadow-lg custom-scrollbar divide-y divide-[#F3F4F6]">
                 <button
-                  type="button" 
+                  type="button"
                   onClick={() => {
                     setSelectedClientId('consumidor_final');
                     setClientSearchTerm('');
                     setIsClientDropdownOpen(false);
                   }}
-                  className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--accent-3)] transition-colors flex items-center justify-between cursor-pointer bg-transparent border-none outline-none"
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-[#E8FEDF]/60 transition-colors flex items-center justify-between cursor-pointer bg-transparent border-none outline-none"
                 >
-                  <span className="font-semibold text-xs text-[var(--gray-12)]">Consumidor Final</span>
-                  <span className="text-[10px] font-mono font-medium text-[var(--blue-11)] bg-[var(--blue-3)] px-1.5 py-0.5 rounded">9999999999999</span>
+                  <span className="font-semibold text-xs text-[#111827]">Consumidor Final</span>
+                  <span className="text-[10px] font-mono font-semibold text-[#004227] bg-[#E8FEDF] px-1.5 py-0.5 rounded">9999999999999</span>
                 </button>
                 {thirdParties
-                  .filter(tp => tp.type !== 'proveedor' && 
-                    (tp.name.toLowerCase().includes(clientSearchTerm.toLowerCase()) || 
+                  .filter(tp => tp.type !== 'proveedor' &&
+                    (tp.name.toLowerCase().includes(clientSearchTerm.toLowerCase()) ||
                      String(tp.ruc || '').includes(clientSearchTerm))
                   )
                   .map(tp => (
@@ -1911,235 +1895,225 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                         setClientSearchTerm('');
                         setIsClientDropdownOpen(false);
                       }}
-                      className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--accent-3)] transition-colors flex flex-col gap-0.5 cursor-pointer bg-transparent border-none outline-none"
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-[#E8FEDF]/60 transition-colors flex flex-col gap-0.5 cursor-pointer bg-transparent border-none outline-none"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-xs text-[var(--gray-12)] truncate">{tp.name}</span>
-                        <span className="text-[10px] font-mono font-medium text-[var(--blue-11)] bg-[var(--blue-3)] px-1.5 py-0.5 rounded shrink-0">
+                        <span className="font-semibold text-xs text-[#111827] truncate">{tp.name}</span>
+                        <span className="text-[10px] font-mono font-semibold text-[#004227] bg-[#E8FEDF] px-1.5 py-0.5 rounded shrink-0">
                           {tp.tipoIdentificacion ? tp.tipoIdentificacion.toUpperCase() : 'CI/RUC'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[var(--gray-10)] flex items-center gap-2">
+                      <div className="text-[11px] text-[#6B7280] flex items-center gap-2">
                         <span className="font-mono">ID: {tp.ruc}</span>
                         {tp.telefono && <span>• Tel: {tp.telefono}</span>}
                       </div>
                     </button>
                   ))
                 }
-              </UiBox>
+              </div>
             )}
-          </UiBox>
+          </div>
 
           {!selectedClientId && (
-            <UiButton
+            <button
               type="button"
-              variant="soft"
-              color="gray"
-              size="1"
-              className="shrink-0"
+              className="hidden sm:inline-flex items-center px-3 h-10 rounded-xl border border-[#E3E3E3] bg-[#F7F9F8] hover:bg-[#E8FEDF] hover:border-[#B3F4CB] hover:text-[#004227] text-xs font-semibold text-[#374151] shrink-0 cursor-pointer transition-colors"
               onClick={() => { setSelectedClientId('consumidor_final'); setClientSearchTerm(''); setIsClientDropdownOpen(false); }}
             >
               Consumidor Final
-            </UiButton>
+            </button>
           )}
 
           {/* Botón Agregar Cliente */}
-          <UiButton iconOnly
+          <button
             type="button"
             onClick={() => {
               setQuickAddFormData({
                 name: '', ruc: '', email: '', tipoIdentificacion: 'ruc', direccion: '', telefono: '', tipoContribuyente: 'general'
               });
               setIsQuickAddOpen(true);
-            }} 
-            {...{"variant":"solid","color":"blue","className":"w-10 flex items-center justify-center shrink-0 cursor-pointer"}}
+            }}
+            className="w-10 h-10 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white flex items-center justify-center shrink-0 cursor-pointer border-none transition-colors"
             title="Crear Nuevo Cliente"
           >
             <UserPlus size={16} />
-          </UiButton>
-        </UiBox>
+          </button>
+        </div>
 
         {/* Right Area: matches checkout panel width */}
-        <UiBox {...{"className":"w-full lg:w-[32rem] xl:w-[38rem] flex items-center justify-between shrink-0 gap-3"}}>
+        <div className="w-full lg:w-[32rem] xl:w-[38rem] flex items-center justify-between shrink-0 gap-2">
           {/* Botón de Selección de Factura, Nota de Venta o Cotización */}
-          <UiBox {...{"className":"relative doc-type-selector-container"}}>
-            <UiButton
+          <div className="relative doc-type-selector-container">
+            <button
               type="button"
               onClick={() => setIsDocTypeDropdownOpen(!isDocTypeDropdownOpen)}
-              {...{"variant":"solid","color":"blue","size":"2","className":"flex items-center gap-1.5 shrink-0 select-none cursor-pointer"}}
+              className="h-10 px-3.5 rounded-xl bg-[#004227] hover:bg-[#0B996F] text-white text-xs font-bold flex items-center gap-2 shrink-0 select-none cursor-pointer border-none transition-colors"
             >
-              <UiText>
+              <span>
                 {posDocType === 'factura' ? 'Factura Electrónica' : posDocType === 'nota_venta' ? 'Nota de Venta' : 'Cotización'}
-              </UiText>
+              </span>
               <ChevronDown size={14} />
-            </UiButton>
-            
+            </button>
+
             {isDocTypeDropdownOpen && (
-              <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"absolute left-0 mt-1.5 w-48 z-50 py-1"}}>
-                <UiButton
-                  type="button"
-                  onClick={() => {
-                    setPosDocType('factura');
-                    setIsDocTypeDropdownOpen(false);
-                  }}
-                  {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (posDocType === 'factura' ? {"color":"blue"} : {"color":"gray"}))}
-                >
-                  Factura Electrónica
-                </UiButton>
-                <UiButton
-                  type="button"
-                  onClick={() => {
-                    setPosDocType('nota_venta');
-                    setIsDocTypeDropdownOpen(false);
-                  }}
-                  {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (posDocType === 'nota_venta' ? {"color":"blue"} : {"color":"gray"}))}
-                >
-                  Nota de Venta
-                </UiButton>
-                <UiButton
-                  type="button"
-                  onClick={() => {
-                    setPosDocType('cotizacion');
-                    setIsDocTypeDropdownOpen(false);
-                  }}
-                  {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (posDocType === 'cotizacion' ? {"color":"blue"} : {"color":"gray"}))}
-                >
-                  Cotización
-                </UiButton>
-              </UiBox>
+              <div className="absolute left-0 mt-1.5 w-48 z-50 py-1 rounded-xl border border-[#E3E3E3] bg-white shadow-lg">
+                {[
+                  { id: 'factura', label: 'Factura Electrónica' },
+                  { id: 'nota_venta', label: 'Nota de Venta' },
+                  { id: 'cotizacion', label: 'Cotización' },
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setPosDocType(opt.id);
+                      setIsDocTypeDropdownOpen(false);
+                    }}
+                    className={`w-full text-left px-3.5 py-2 text-xs font-semibold cursor-pointer border-none transition-colors ${
+                      posDocType === opt.id
+                        ? 'bg-[#E8FEDF] text-[#004227]'
+                        : 'bg-transparent text-[#374151] hover:bg-[#F7F9F8]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             )}
-          </UiBox>
+          </div>
 
           {/* INFO LOCAL Y BOTONES DE CAJA / AJUSTE */}
-          <UiBox {...{"className":"flex items-center gap-1.5 sm:gap-2"}}>
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {!isPreventaOnly && activeSession && (
               <>
                 <button
                   type="button"
                   onClick={() => setIsCashMovementsOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg border border-[#B3F4CB] bg-[#E8FEDF] hover:bg-[#D5F9C7] text-[#004227] text-xs font-bold cursor-pointer transition-colors shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 h-10 rounded-xl border border-[#B3F4CB] bg-[#E8FEDF] hover:bg-[#D5F9C7] text-[#004227] text-xs font-bold cursor-pointer transition-colors shrink-0"
                   title="Registrar Entrada o Salida de Efectivo en Caja"
                 >
                   <Wallet size={15} />
                   <span className="hidden xl:inline max-w-[110px] truncate">{activeSession.branch || 'Caja'}:</span>
                   <span className="font-mono">${liveArqueo.expectedTotals.efectivo.toFixed(2)}</span>
                 </button>
-                <UiButton iconOnly
+                <button
                   type="button"
                   onClick={handleOpenCloseModal}
-                  variant="surface"
-                  color="gray"
-                  className="w-10 flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-10 h-10 rounded-xl border border-[#E3E3E3] bg-white hover:bg-[#F7F9F8] hover:border-[#0B996F] text-[#374151] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                   title="Arqueo y Cierre de Caja"
                 >
                   <Calculator size={17} />
-                </UiButton>
+                </button>
               </>
             )}
-            
+
             {/* Dropdown del Gear (Settings) */}
-            <UiBox {...{"className":"relative options-gear-container"}}>
-              <UiButton iconOnly
+            <div className="relative options-gear-container">
+              <button
                 type="button"
-                onClick={() => setIsOptionsDropdownOpen(!isOptionsDropdownOpen)} 
-                {...mergeThemeProps({"variant":"outline","className":"w-10 flex items-center justify-center cursor-pointer"}, {}, (isOptionsDropdownOpen ? {"variant":"soft","color":"blue"} : {"color":"blue","variant":"surface"}))}
+                onClick={() => setIsOptionsDropdownOpen(!isOptionsDropdownOpen)}
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                  isOptionsDropdownOpen
+                    ? 'border-[#0B996F] bg-[#E8FEDF] text-[#004227]'
+                    : 'border-[#E3E3E3] bg-white hover:bg-[#F7F9F8] hover:border-[#0B996F] text-[#374151]'
+                }`}
                 title="Opciones de Caja y POS"
               >
-                <Settings size={18} />
-              </UiButton>
-              
+                <Settings size={17} />
+              </button>
+
               {isOptionsDropdownOpen && (
-                <UiBox {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)","color":"var(--gray-12)"},"className":"absolute right-0 mt-1.5 w-56 z-50 py-1"}}>
+                <div className="absolute right-0 mt-1.5 w-56 z-50 py-1.5 rounded-xl border border-[#E3E3E3] bg-white shadow-lg">
                   {hasSuspendedSale && (
-                    <UiButton
+                    <button
                       type="button"
                       onClick={() => {
                         resumeSale();
                         setIsOptionsDropdownOpen(false);
                       }}
-                      {...{"size":"2","color":"green","className":"w-full text-left flex items-center gap-2"}}
+                      className="w-full text-left px-3.5 py-2 text-xs font-semibold text-[#004227] hover:bg-[#E8FEDF] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                     >
-                      <ShoppingCart size={13} />
-                      <UiText>Recuperar Venta</UiText>
-                    </UiButton>
+                      <ShoppingCart size={14} />
+                      <span>Recuperar Venta</span>
+                    </button>
                   )}
-                  <UiButton
+                  <button
                     type="button"
                     onClick={() => {
                       setIsShortcutsOpen(true);
                       setIsOptionsDropdownOpen(false);
                     }}
-                    {...{"size":"2","color":"gray","className":"w-full text-left flex items-center gap-2"}}
+                    className="w-full text-left px-3.5 py-2 text-xs font-medium text-[#374151] hover:bg-[#F7F9F8] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                   >
-                    <Keyboard size={13} />
-                    <UiText>Ver Atajos de Teclado (F2)</UiText>
-                  </UiButton>
+                    <Keyboard size={14} />
+                    <span>Atajos de Teclado (F2)</span>
+                  </button>
                   {!isPreventaOnly && (
-                    <UiButton
+                    <button
                       type="button"
                       onClick={() => {
                         setIsHistoryOpen(true);
                         setIsOptionsDropdownOpen(false);
                       }}
-                      {...{"size":"2","color":"gray","className":"w-full text-left flex items-center gap-2"}}
+                      className="w-full text-left px-3.5 py-2 text-xs font-medium text-[#374151] hover:bg-[#F7F9F8] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                     >
-                      <History size={13} />
-                      <UiText>Historial de Ventas</UiText>
-                    </UiButton>
+                      <History size={14} />
+                      <span>Historial de Ventas</span>
+                    </button>
                   )}
                   {!isPreventaOnly && (
-                    <UiButton
+                    <button
                       type="button"
                       onClick={() => {
                         setIsCashMovementsOpen(true);
                         setIsOptionsDropdownOpen(false);
                       }}
-                      {...{"size":"2","color":"green","className":"w-full text-left flex items-center gap-2"}}
+                      className="w-full text-left px-3.5 py-2 text-xs font-semibold text-[#004227] hover:bg-[#E8FEDF] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                     >
-                      <Wallet size={13} />
-                      <UiText>Entrada / Salida Efectivo</UiText>
-                    </UiButton>
+                      <Wallet size={14} />
+                      <span>Entrada / Salida Efectivo</span>
+                    </button>
                   )}
                   {!isPreventaOnly && (
-                    <UiButton
+                    <button
                       type="button"
                       onClick={() => {
                         handleOpenCloseModal();
                         setIsOptionsDropdownOpen(false);
                       }}
-                      {...{"size":"2","color":"gray","className":"w-full text-left flex items-center gap-2"}}
+                      className="w-full text-left px-3.5 py-2 text-xs font-medium text-[#374151] hover:bg-[#F7F9F8] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                     >
-                      <DollarSign size={13} />
-                      <UiText>Arqueo / Cerrar Caja</UiText>
-                    </UiButton>
+                      <DollarSign size={14} />
+                      <span>Arqueo / Cerrar Caja</span>
+                    </button>
                   )}
-                  <UiButton
+                  <button
                     type="button"
                     onClick={() => {
                       setIsConfigOpen(true);
                       setIsOptionsDropdownOpen(false);
                     }}
-                    {...{"size":"2","color":"gray","className":"w-full text-left flex items-center gap-2"}}
+                    className="w-full text-left px-3.5 py-2 text-xs font-medium text-[#374151] hover:bg-[#F7F9F8] flex items-center gap-2 cursor-pointer bg-transparent border-none"
                   >
-                    <Sliders size={13} />
-                    <UiText>Personalización del POS</UiText>
-                  </UiButton>
-                </UiBox>
+                    <Sliders size={14} />
+                    <span>Personalización del POS</span>
+                  </button>
+                </div>
               )}
-            </UiBox>
+            </div>
 
             {/* Botón Salir */}
-            <UiButton iconOnly
-              type="button" 
-              onClick={handleExitPos} 
-              {...{"variant":"surface","color":"blue","className":"w-10 flex items-center justify-center cursor-pointer"}} 
+            <button
+              type="button"
+              onClick={handleExitPos}
+              className="w-10 h-10 rounded-xl border border-[#E3E3E3] bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-[#374151] flex items-center justify-center cursor-pointer transition-colors"
               title="Volver al ERP / Cerrar POS"
             >
-              <LogOut size={18} />
-            </UiButton>
-          </UiBox>
-        </UiBox>
-      </UiBox>
+              <LogOut size={17} />
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* POS WORKSPACE CONTAINER */}
       <UiBox {...{"className":"flex-1 flex overflow-hidden min-h-0"}}>
@@ -2149,19 +2123,19 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
             <UiBox {...{"style":{"borderRight":"1px solid var(--gray-a6)","backgroundColor":"var(--color-panel-solid)"},"className":"w-full lg:w-[28rem] xl:w-[32rem] flex flex-col shrink-0 p-6 justify-between overflow-y-auto custom-scrollbar"}}>
               <UiBox {...{"className":"space-y-6"}}>
                 {/* Cabecera / Regresar */}
-                <UiBox {...{"style":{"borderBottom":"1px solid var(--gray-a6)"},"className":"flex items-center justify-between pb-4"}}>
-                  <UiButton
+                <div className="flex items-center justify-between pb-4 border-b border-[#E3E3E3]">
+                  <button
                     type="button"
                     onClick={() => setShowPaymentScreen(false)}
-                    {...{"size":"2","color":"blue","className":"flex items-center gap-2"}}
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[#E3E3E3] bg-white hover:bg-[#F7F9F8] hover:border-[#0B996F] text-xs font-bold text-[#111827] cursor-pointer transition-colors"
                   >
-                    <ArrowLeft size={16} />
-                    <UiText>Modificar Carrito / Regresar</UiText>
-                  </UiButton>
-                  <UiText {...{"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"px-2.5 py-1"}}>
+                    <ArrowLeft size={15} />
+                    <span>Modificar Carrito</span>
+                  </button>
+                  <span className="px-2.5 py-1 rounded-full bg-[#E8FEDF] text-[#004227] border border-[#B3F4CB] text-[11px] font-bold">
                     Paso de Pago
-                  </UiText>
-                </UiBox>
+                  </span>
+                </div>
 
                 {/* Tipo de Documento Seleccionado */}
                 <UiBox className="p-4 rounded-[12px] border border-[#B3F4CB] bg-[#F0FDF4]">
@@ -2299,56 +2273,47 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
               <UiBox {...{"className":"space-y-6 max-w-2xl mx-auto w-full"}}>
                 <UiHeading as="h3" {...{"size":"2","weight":"bold","color":"gray","highContrast":true}}>Seleccionar Método de Pago</UiHeading>
                 
-                {/* Tabs de Métodos de Pago */}
-                <UiBox {...{"className":"grid grid-cols-2 sm:grid-cols-4 gap-3"}}>
-                  <UiButton
-                    type="button"
-                    onClick={() => {
-                      setPosPaymentMethod('efectivo');
-                      setReceivedAmount('');
-                    }}
-                    {...mergeThemeProps({"variant":"outline","size":"2","className":"flex flex-col items-center gap-2"}, {}, (posPaymentMethod === 'efectivo' ? {"variant":"solid","color":"blue"} : {"variant":"surface","color":"gray"}))}
-                  >
-                    <DollarSign size={20} />
-                    <UiText>Efectivo</UiText>
-                  </UiButton>
+                {/* Tabs de Métodos de Pago (Estilo Brevo) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[
+                    { id: 'efectivo', label: 'Efectivo', icon: DollarSign },
+                    { id: 'transferencia', label: 'Transferencia', icon: RefreshCw },
+                    { id: 'tarjeta', label: 'Tarjeta', icon: CreditCard },
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    const active = posPaymentMethod === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setPosPaymentMethod(m.id);
+                          setReceivedAmount('');
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                          active
+                            ? 'bg-[#0B996F] border-[#0B996F] text-white shadow-sm'
+                            : 'bg-white border-[#E3E3E3] text-[#374151] hover:border-[#0B996F] hover:bg-[#F7F9F8]'
+                        }`}
+                      >
+                        <Icon size={19} />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
 
-                  <UiButton
-                    type="button"
-                    onClick={() => {
-                      setPosPaymentMethod('transferencia');
-                      setReceivedAmount('');
-                    }}
-                    {...mergeThemeProps({"variant":"outline","size":"2","className":"flex flex-col items-center gap-2"}, {}, (posPaymentMethod === 'transferencia' ? {"variant":"solid","color":"blue"} : {"variant":"surface","color":"gray"}))}
-                  >
-                    <RefreshCw size={20} />
-                    <UiText>Transferencia</UiText>
-                  </UiButton>
-
-                  <UiButton
-                    type="button"
-                    onClick={() => {
-                      setPosPaymentMethod('tarjeta');
-                      setReceivedAmount('');
-                    }}
-                    {...mergeThemeProps({"variant":"outline","size":"2","className":"flex flex-col items-center gap-2"}, {}, (posPaymentMethod === 'tarjeta' ? {"variant":"solid","color":"blue"} : {"variant":"surface","color":"gray"}))}
-                  >
-                    <CreditCard size={20} />
-                    <UiText>Tarjeta</UiText>
-                  </UiButton>
-
-                  <UiButton
+                  <button
                     type="button"
                     onClick={() => {
                       setShowPaymentScreen(false);
                       setIsCheckoutOpen(true);
                     }}
-                    {...mergeThemeProps({"variant":"surface","color":"amber","size":"2","className":"flex flex-col items-center gap-2"})}
+                    className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold cursor-pointer transition-colors"
                   >
-                    <ShieldAlert size={20} />
-                    <UiText>Combinado / Crédito</UiText>
-                  </UiButton>
-                </UiBox>
+                    <ShieldAlert size={19} />
+                    <span>Combinado / Crédito</span>
+                  </button>
+                </div>
 
                 {/* Panel de Método de Pago Seleccionado */}
                 <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"p-6 space-y-6"}}>
@@ -2378,9 +2343,9 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                             type="button"
                             onClick={() => setReceivedAmount(Number(getTotal().toFixed(2)))}
                             variant="soft"
-                            color="blue"
+                            color="green"
                             size="2"
-                            className="min-h-[42px]"
+                            className="min-h-[42px] cursor-pointer"
                           >
                             Exacto
                           </UiButton>
@@ -2488,40 +2453,37 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
               </UiBox>
 
               {/* Botón Finalizar Checkout */}
-              <UiBox {...{"className":"mt-6 sm:mt-8 max-w-2xl mx-auto w-full sticky bottom-0 pt-2 pb-safe bg-[var(--gray-2)]"}}>
-                <UiButton
+              <div className="mt-6 sm:mt-8 max-w-2xl mx-auto w-full sticky bottom-0 pt-2 pb-safe bg-[#F7F9F8]">
+                <button
                   type="button"
                   onClick={handleFinalCheckout}
                   disabled={isProcessing}
-                  variant="solid"
-                  color="blue"
-                  size="3"
-                  className="w-full min-h-[48px] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer border-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <CheckCircle2 size={18} />
-                  <UiText>
-                    {isProcessing ? 'Procesando...' : 
+                  <span>
+                    {isProcessing ? 'Procesando...' :
                       posDocType === 'factura' ? 'Emitir Factura (F12)' :
                       posDocType === 'nota_venta' ? 'Emitir Venta (F12)' :
                       'Guardar Cotización (F12)'
                     }
-                  </UiText>
-                </UiButton>
-              </UiBox>
+                  </span>
+                </button>
+              </div>
             </UiBox>
           </UiBox>
         ) : (
           /* POS MAIN AREA (PRODUCTS + CART) */
           <UiBox {...mergeThemeProps({"className":"flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 relative"}, {}, (posConfig.cartPosition === 'left' ? {"className":"lg:flex-row-reverse"} : {}))}>
         
-        {/* LADO IZQUIERDO: SELECCIÓN Y FILTRO DE PRODUCTOS */}
-        <UiBox {...mergeThemeProps({"style":{"backgroundColor":"var(--color-panel-solid)"},"className":`flex-1 flex-col pt-[7px] px-3 sm:px-4 lg:px-6 pb-24 lg:pb-6 min-w-0 min-h-0 overflow-hidden ${mobilePosTab === 'cart' ? 'hidden lg:flex' : 'flex'}`})}>
-          
-          {/* BARRA DE FILTROS SUPER MINIMALISTA (SIN SOMBRAS) */}
-          <UiBox {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex items-center justify-between gap-4 py-2 mb-4 select-none shrink-0"}}>
+        {/* LADO IZQUIERDO: SELECCIÓN Y FILTRO DE PRODUCTOS (Estilo Brevo) */}
+        <div className={`flex-1 flex-col pt-3 px-3 sm:px-4 lg:px-5 pb-24 lg:pb-4 min-w-0 min-h-0 overflow-hidden bg-[#F7F9F8] ${mobilePosTab === 'cart' ? 'hidden lg:flex' : 'flex'}`}>
+
+          {/* BARRA DE FILTROS MINIMALISTA */}
+          <div className="flex items-center justify-between gap-3 pb-3 mb-1 select-none shrink-0 border-b border-[#E3E3E3]/80">
             {/* Left: Filter Icon + Ver Todos + Total Count */}
-            <UiBox {...{"className":"flex items-center gap-2 shrink-0"}}>
-              <UiButton
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
                 type="button"
                 onClick={() => {
                   setFilterCategory('all');
@@ -2529,229 +2491,293 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                   setFilterWarehouse('all');
                   setIsSearchModalOpen(true);
                 }}
-                {...{"color":"gray","className":"flex items-center gap-2 hover:opacity-80 active:scale-95 transition-transform"}}
+                className="inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-white border border-[#E3E3E3] hover:border-[#0B996F] text-xs font-bold text-[#111827] cursor-pointer transition-colors"
               >
-                <SlidersHorizontal size={18} {...{"style":{"color":"var(--blue-12)"}}} />
-                <UiText {...{"weight":"bold","size":"2","color":"gray","highContrast":true}}>Ver Todos</UiText>
-                <UiText {...{"size":"1","weight":"bold","className":"px-2 py-0.5 select-none"}}>
-                  {products.length}
-                </UiText>
-              </UiButton>
-            </UiBox>
+                <SlidersHorizontal size={15} className="text-[#0B996F]" />
+                <span>Ver Todos</span>
+                <span className="px-1.5 py-0.5 rounded-md bg-[#E8FEDF] text-[#004227] text-[11px] font-bold tabular-nums">
+                  {products.filter(isSellable).length}
+                </span>
+              </button>
+              {filterCategory !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setFilterCategory('all')}
+                  className="h-9 px-2.5 rounded-xl bg-[#004227] text-white text-xs font-semibold cursor-pointer border-none inline-flex items-center gap-1"
+                  title="Quitar filtro de categoría"
+                >
+                  <span>Todas</span>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
 
-            {/* Middle: Horizontal Category List (Scrollable, Minimalist) */}
-            <UiBox {...{"className":"flex-1 flex items-center gap-3 overflow-x-auto py-1 scrollbar-none custom-scrollbar select-none"}}>
+            {/* Middle: Horizontal Category Pills */}
+            <div className="flex-1 flex items-center gap-2 overflow-x-auto py-0.5 scrollbar-none custom-scrollbar select-none">
               {categoriesWithCount.map(cat => {
                 const isSelected = filterCategory === cat.name;
                 return (
-                  <UiButton
+                  <button
                     key={cat.name}
                     type="button"
-                    onClick={() => setFilterCategory(cat.name)}
-                    {...mergeThemeProps({"size":"2","variant":"ghost","className":"flex items-center gap-1.5 whitespace-nowrap"}, {}, (isSelected ? {"color":"blue"} : {"color":"gray"}))}
+                    onClick={() => setFilterCategory(isSelected ? 'all' : cat.name)}
+                    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#E8FEDF] border-[#0B996F] text-[#004227]'
+                        : 'bg-white border-[#E3E3E3] text-[#4B5563] hover:border-[#0B996F] hover:text-[#004227]'
+                    }`}
                   >
-                    <UiText>{cat.name}</UiText>
-                    <UiText 
-                      {...mergeThemeProps({"size":"1","weight":"bold","className":"px-1.5 py-0.5"}, {}, (isSelected ? {} : {"color":"blue"}))}
-                      style={!isSelected ? { backgroundColor: 'color-mix(in srgb, var(--primary) 10%, transparent)' } : {}}
+                    <span>{cat.name}</span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
+                        isSelected
+                          ? 'bg-[#0B996F] text-white'
+                          : 'bg-[#F3F4F6] text-[#6B7280]'
+                      }`}
                     >
                       {cat.count}
-                    </UiText>
-                  </UiButton>
+                    </span>
+                  </button>
                 );
               })}
-            </UiBox>
+            </div>
 
             {/* Right: Sync Inventory + Camera Barcode Scanner + Grid & List Switcher */}
-            <UiBox {...{"style":{"borderLeft":"1px solid var(--gray-a6)"},"className":"flex items-center gap-1.5 shrink-0 pl-3"}}>
-              <UiButton iconOnly
+            <div className="flex items-center gap-1.5 shrink-0 pl-2.5 border-l border-[#E3E3E3]">
+              <button
                 type="button"
                 onClick={handleRefreshCatalog}
                 disabled={isRefreshingCatalog}
-                variant="soft"
-                color="gray"
-                className="cursor-pointer"
+                className="w-9 h-9 rounded-xl border border-[#E3E3E3] bg-white hover:border-[#0B996F] hover:text-[#004227] text-[#4B5563] flex items-center justify-center cursor-pointer transition-colors disabled:opacity-50"
                 title="Sincronizar catálogo e inventario en tiempo real"
               >
-                <RefreshCw size={16} className={isRefreshingCatalog ? 'animate-spin' : ''} />
-              </UiButton>
-              <UiButton iconOnly
+                <RefreshCw size={15} className={isRefreshingCatalog ? 'animate-spin' : ''} />
+              </button>
+              <button
                 type="button"
                 onClick={() => setIsCameraScannerOpen(true)}
-                {...mergeThemeProps({}, {}, {"color":"green","variant":"soft"})}
+                className="w-9 h-9 rounded-xl border border-[#B3F4CB] bg-[#E8FEDF] hover:bg-[#D5F9C7] text-[#004227] flex items-center justify-center cursor-pointer transition-colors"
                 title="Escanear Código de Barras (Cámara / USB)"
               >
-                <Barcode size={18} />
-              </UiButton>
-              <UiButton iconOnly
+                <Barcode size={17} />
+              </button>
+              <button
                 type="button"
                 onClick={() => {
                   const newConfig = { ...posConfig, viewType: 'grid' };
                   setPosConfig(newConfig);
                   localStorage.setItem(`pos_config_${appId}`, JSON.stringify(newConfig));
                 }}
-                {...mergeThemeProps({}, {}, (posConfig.viewType === 'grid' ? {"color":"blue"} : {"color":"gray"}))}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                  posConfig.viewType === 'grid'
+                    ? 'bg-[#E8FEDF] border-[#0B996F] text-[#004227]'
+                    : 'bg-white border-[#E3E3E3] text-[#6B7280] hover:border-[#0B996F]'
+                }`}
                 title="Vista Cuadrícula"
               >
-                <LayoutGrid size={20} />
-              </UiButton>
-              <UiButton iconOnly
+                <LayoutGrid size={17} />
+              </button>
+              <button
                 type="button"
                 onClick={() => {
                   const newConfig = { ...posConfig, viewType: 'list' };
                   setPosConfig(newConfig);
                   localStorage.setItem(`pos_config_${appId}`, JSON.stringify(newConfig));
                 }}
-                {...mergeThemeProps({}, {}, (posConfig.viewType === 'list' ? {"color":"blue"} : {"color":"gray"}))}
-                title="Vista Vista"
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+                  posConfig.viewType === 'list'
+                    ? 'bg-[#E8FEDF] border-[#0B996F] text-[#004227]'
+                    : 'bg-white border-[#E3E3E3] text-[#6B7280] hover:border-[#0B996F]'
+                }`}
+                title="Vista Lista"
               >
-                <List size={20} />
-              </UiButton>
-            </UiBox>
-          </UiBox>
+                <List size={17} />
+              </button>
+            </div>
+          </div>
 
           {/* GRID O LISTA DE PRODUCTOS */}
           {posConfig.viewType === 'list' ? (
-            /* LIST LAYOUT */
-            <UiBox {...{"className":"flex-1 overflow-y-auto flex flex-col gap-2.5 p-1 custom-scrollbar"}}>
+            /* LIST LAYOUT (Estilo Brevo limpio) */
+            <div className="flex-1 overflow-y-auto flex flex-col gap-2 py-2.5 pr-1 custom-scrollbar">
               {filteredProducts.map(p => {
                 const isOutOfStock = p.type === 'producto' && productKind(p) !== 'COMBO' && p.inventoryType !== 'VIRTUAL' && p.stock <= 0;
+                const cartItem = cart.find(item => item.productId === p.id);
+                const qtyInCart = cartItem ? cartItem.quantity : 0;
+                const imgUrl = getProductImageUrl(p);
+                const isPlaceholder = imgUrl === '/product.svg';
                 return (
-                  <UiBox 
+                  <div
                     key={p.id}
                     onClick={() => !isOutOfStock && addToCart(p)}
-                    {...mergeThemeProps({"style":{"border":"1px solid var(--gray-a6)","borderRadius":"var(--radius-3)"},"className":"p-3 flex items-center justify-between gap-4 cursor-pointer select-none group relative overflow-hidden"}, {}, (isOutOfStock ? {"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"opacity-40 cursor-not-allowed"} : {"style":{"backgroundColor":"var(--blue-3)"}}))}
+                    className={`p-2.5 rounded-xl bg-white border flex items-center justify-between gap-3 select-none transition-all ${
+                      isOutOfStock
+                        ? 'border-[#ECECEC] opacity-60 cursor-not-allowed'
+                        : qtyInCart > 0
+                          ? 'border-[#0B996F] ring-1 ring-[#0B996F]/20 cursor-pointer'
+                          : 'border-[#E3E3E3] hover:border-[#0B996F] cursor-pointer'
+                    }`}
                   >
-                    <UiBox {...{"className":"flex-1 min-w-0 flex items-center gap-3"}}>
-                      <img 
-                        src={getProductImageUrl(p)} 
-                        {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"w-10 h-10 object-cover shrink-0"}}
-                        alt={p.name} 
-                        onError={(e) => {
-                          e.target.src = '/product.svg';
-                        }}
-                      />
-                      <UiBox {...{"className":"min-w-0 flex-1"}}>
-                        <UiBox {...{"className":"flex items-center gap-2"}}>
-                          <UiText {...{"weight":"regular","size":"1","color":"gray","className":"shrink-0"}}>{p.sku}</UiText>
-                          <UiText {...mergeThemeProps({"size":"1","weight":"bold","className":"px-1.5 py-0.5 shrink-0"}, {}, (p.type === 'producto' ? {"color":"blue"} : {"color":"purple"}))}>{p.type}</UiText>
-                        </UiBox>
-                        <UiHeading as="h4" {...mergeThemeProps({"size":"2","weight":"bold","color":"gray","highContrast":true,"className":"leading-snug truncate"})}>{p.name}</UiHeading>
-                        <UiText as="p" {...{"size":"1","color":"gray","className":"truncate"}}>{p.marca || 'Sin Marca'} | {p.categoria || 'General'}</UiText>
-                      </UiBox>
-                    </UiBox>
+                    <div className="flex-1 min-w-0 flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-lg border border-[#E3E3E3] bg-[#F4F7F5] overflow-hidden flex items-center justify-center shrink-0">
+                        {isPlaceholder ? (
+                          <Box size={22} strokeWidth={1.3} className="text-[#8FA0B5]" />
+                        ) : (
+                          <img
+                            src={imgUrl}
+                            className="w-full h-full object-cover"
+                            alt={p.name}
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`w-1.5 h-1.5 rounded-full ${isOutOfStock ? 'bg-[#E11D48]' : 'bg-[#16A34A]'}`} />
+                          <span className="text-[11px] font-bold font-mono text-[#6B7280] uppercase">{p.sku || 'SIN SKU'}</span>
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#F3F4F6] text-[#4B5563]">
+                            {p.type === 'servicio' ? 'Servicio' : p.categoria || 'General'}
+                          </span>
+                        </div>
+                        <h4 className={`text-sm font-semibold leading-snug truncate mt-0.5 ${isOutOfStock ? 'text-[#9CA3AF]' : 'text-[#111827]'}`}>
+                          {p.name}
+                        </h4>
+                        <p className="text-[11px] text-[#6B7280] truncate">{p.marca || 'Sin Marca'}</p>
+                      </div>
+                    </div>
 
-                    <UiBox {...{"className":"flex items-center gap-6 shrink-0"}}>
+                    <div className="flex items-center gap-4 shrink-0">
                       {posConfig.showStock && p.type === 'producto' && (() => {
                         if (p.inventoryType === 'VIRTUAL') {
-                          return (
-                            <UiText {...{"size":"1","color":"gray","className":"italic"}}>Virtual (N/A)</UiText>
-                          );
+                          return <span className="text-xs text-[#6B7280] italic">Virtual</span>;
                         }
                         const minStk = p.minStock !== undefined ? Number(p.minStock) : 2;
                         const isCritical = p.stock <= minStk;
                         return (
-                          <UiText {...mergeThemeProps({"size":"1","weight":"bold","className":"px-2 py-0.5 shrink-0"}, {}, (isCritical ? {"color":"red","weight":"bold","className":"animate-pulse"} : {"color":"green"}))}>
-                            {p.bodega || 'Central'}: {p.stock}
-                          </UiText>
+                          <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                            isOutOfStock
+                              ? 'bg-red-50 text-red-600'
+                              : isCritical
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-[#E8FEDF] text-[#004227]'
+                          }`}>
+                            {isOutOfStock ? 'SIN STOCK' : `Stock: ${p.stock}`}
+                          </span>
                         );
                       })()}
-                      <UiBox {...{"className":"text-right shrink-0"}}>
-                        <UiText {...mergeThemeProps({"size":"3","weight":"bold","color":"gray","highContrast":true,"className":"block"})}>${Number(p.price).toFixed(2)}</UiText>
-                      </UiBox>
-                      <UiButton iconOnly
+                      <span className={`text-base font-extrabold tabular-nums ${isOutOfStock ? 'text-[#E15B64]' : 'text-[#0B996F]'}`}>
+                        ${Number(p.price).toFixed(2)}
+                      </span>
+                      <button
                         type="button"
                         disabled={isOutOfStock}
                         onClick={(e) => {
                           e.stopPropagation();
                           addToCart(p);
                         }}
-                        {...mergeThemeProps({"variant":"solid","color":"blue"}, {}, (isOutOfStock ? {"className":"opacity-50 cursor-not-allowed"} : {}))}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-white font-extrabold text-xs tabular-nums border-none transition-colors ${
+                          isOutOfStock
+                            ? 'bg-[#0B996F]/40 cursor-not-allowed'
+                            : qtyInCart > 0
+                              ? 'bg-[#004227] cursor-pointer'
+                              : 'bg-[#0B996F] hover:bg-[#02835c] cursor-pointer'
+                        }`}
                       >
-                        <Plus size={14} />
-                      </UiButton>
-                    </UiBox>
-                  </UiBox>
+                        {qtyInCart > 0 ? qtyInCart : <Plus size={15} strokeWidth={2.5} />}
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
               {filteredProducts.length === 0 && (
-                <UiBox {...{"style":{"color":"var(--gray-12)"},"className":"flex flex-col items-center justify-center py-24"}}>
-                  <ShoppingCart size={40} {...{"className":"opacity-30 mb-2"}} />
-                  <UiText as="p" {...{"size":"1","className":"italic"}}>No hay productos que coincidan con los filtros.</UiText>
-                </UiBox>
+                <div className="flex flex-col items-center justify-center py-20 gap-3 text-center text-[#6B7280]">
+                  <ShoppingCart size={40} className="opacity-25" />
+                  <p className="text-sm font-medium">No hay productos que coincidan con la búsqueda o filtros.</p>
+                </div>
               )}
-            </UiBox>
+            </div>
           ) : (
-            /* GRID LAYOUT */
-            <UiBox {...mergeThemeProps({"className":"flex-1 overflow-y-auto grid"}, {"className":"gap-3 p-3 pb-6 content-start custom-scrollbar"}, resolveThemeProps(getGridColsClass()))}>
+            /* GRID LAYOUT (Padding amplio para que el badge circular flotante no se recorte) */
+            <div className={`flex-1 overflow-y-auto grid gap-4 pt-3.5 px-2.5 pb-6 content-start custom-scrollbar ${getGridColsClass()}`}>
               {filteredProducts.map(p => {
                 const isOutOfStock = p.type === 'producto' && productKind(p) !== 'COMBO' && p.inventoryType !== 'VIRTUAL' && p.stock <= 0;
                 const minStk = p.minStock !== undefined ? Number(p.minStock) : 2;
                 const isLowStock = p.type === 'producto' && productKind(p) !== 'COMBO' && p.inventoryType !== 'VIRTUAL' && p.stock <= minStk && p.stock > 0;
-                
+
                 const cartItem = cart.find(item => item.productId === p.id);
                 const quantityInCart = cartItem ? cartItem.quantity : 0;
-                
-                return <PosProductCard key={p.id} product={p} imageUrl={getProductImageUrl(p)} quantity={quantityInCart} outOfStock={isOutOfStock} lowStock={isLowStock} onAdd={() => addToCart(p)} />;
+
+                return (
+                  <PosProductCard
+                    key={p.id}
+                    product={p}
+                    imageUrl={getProductImageUrl(p)}
+                    quantity={quantityInCart}
+                    outOfStock={isOutOfStock}
+                    lowStock={isLowStock}
+                    onAdd={() => addToCart(p)}
+                  />
+                );
               })}
               {filteredProducts.length === 0 && (
-                <UiBox {...{"style":{"color":"var(--gray-12)"},"className":"col-span-full flex flex-col items-center justify-center py-20 gap-3 text-center"}}>
-                  <ShoppingCart size={40} {...{"className":"opacity-30"}} />
-                  <UiText as="p" {...{"size":"2","color":"gray"}}>No hay productos que coincidan con la búsqueda o filtros activos.</UiText>
+                <div className="col-span-full flex flex-col items-center justify-center py-20 gap-3 text-center text-[#6B7280]">
+                  <ShoppingCart size={40} className="opacity-25" />
+                  <p className="text-sm font-medium">No hay productos que coincidan con la búsqueda o filtros activos.</p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {globalSearchMatchesCount > 0 && (
-                      <UiButton
+                      <button
                         type="button"
-                        variant="solid"
-                        color="blue"
-                        size="2"
                         onClick={() => {
                           setFilterCategory('all');
                           setFilterBrand('all');
                           setFilterWarehouse('all');
                           setFilterStock('all');
                         }}
-                        className="cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white text-xs font-bold cursor-pointer border-none"
                       >
                         Mostrar {globalSearchMatchesCount} coincidencia(s) en todas las categorías
-                      </UiButton>
+                      </button>
                     )}
-                    <UiButton
+                    <button
                       type="button"
-                      variant="surface"
-                      color="gray"
-                      size="2"
                       onClick={handleRefreshCatalog}
                       disabled={isRefreshingCatalog}
-                      className="inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-white border border-[#E3E3E3] hover:border-[#0B996F] text-[#374151] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <RefreshCw size={14} className={isRefreshingCatalog ? 'animate-spin' : ''} />
                       Sincronizar Inventario
-                    </UiButton>
+                    </button>
                   </div>
-                </UiBox>
+                </div>
               )}
-            </UiBox>
+            </div>
           )}
 
           {/* LEYENDA DE STOCK AL PIE DEL CATÁLOGO */}
           {posConfig.showStock && (
-            <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)"},"className":"mt-3 pt-2.5 hidden sm:flex items-center gap-4 shrink-0 text-xs"}, {}, {"style":{"color":"var(--gray-11)"}})}>
-              <UiText {...{"className":"flex items-center gap-1.5"}}>
-                <span className="w-2.5 h-2.5 rounded-full bg-[#0b996f] inline-block" />
-                En Stock
-              </UiText>
-              <UiText {...{"className":"flex items-center gap-1.5"}}>
-                <span className="w-2.5 h-2.5 rounded-full bg-[#dca718] animate-pulse inline-block" />
-                Bajo Stock
-              </UiText>
-              <UiText {...{"className":"flex items-center gap-1.5"}}>
-                <span className="w-2.5 h-2.5 rounded-full bg-[#d9306b] inline-block" />
-                Sin Stock / Servicio
-              </UiText>
-            </UiBox>
+            <div className="mt-1 pt-2.5 border-t border-[#E3E3E3] hidden sm:flex items-center justify-between gap-4 shrink-0 text-[11px] text-[#6B7280]">
+              <div className="flex items-center gap-4">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-[#16A34A] inline-block" />
+                  En Stock
+                </span>
+                <span className="flex items-center gap-1.5 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-[#D97706] inline-block" />
+                  Stock Bajo
+                </span>
+                <span className="flex items-center gap-1.5 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-[#E11D48] inline-block" />
+                  Sin Stock
+                </span>
+              </div>
+              <span className="text-[11px] text-[#9CA3AF]">
+                Mostrando {filteredProducts.length} de {products.filter(isSellable).length} productos
+              </span>
+            </div>
           )}
-        </UiBox>
+        </div>
 
         {/* BARRA FLOTANTE INFERIOR EN SMARTPHONES (< lg) PARA VER CARRITO Y COBRAR */}
         {mobilePosTab === 'catalog' && (
@@ -2781,112 +2807,122 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
           </div>
         )}
 
-        {/* LADO DERECHO: DETALLE DEL PEDIDO (CHECKOUT FIJO EN ESCRITORIO / TAB DEDICADO EN SMARTPHONE) */}
-        <UiCard {...mergeThemeProps({"style":{"backgroundColor":"var(--color-panel-solid)"},"className":`w-full lg:w-[32rem] xl:w-[38rem] flex-col shrink-0 h-full overflow-hidden ${mobilePosTab === 'catalog' ? 'hidden lg:flex' : 'flex'}`})}>
+        {/* LADO DERECHO: DETALLE DEL PEDIDO (Estilo Brevo limpio) */}
+        <div className={`w-full lg:w-[32rem] xl:w-[38rem] flex-col shrink-0 h-full overflow-hidden bg-white border-l border-[#E3E3E3] ${mobilePosTab === 'catalog' ? 'hidden lg:flex' : 'flex'}`}>
           {/* Volver al catálogo en Smartphone (< lg) */}
-          <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-[#e3e3e3] bg-[#fafafa] shrink-0">
+          <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-[#E3E3E3] bg-[#F7F9F8] shrink-0">
             <button
               type="button"
               onClick={() => setMobilePosTab('catalog')}
-              className="flex items-center gap-1.5 text-xs font-bold text-[#004227] bg-[#e8fedf] border border-[#b3f4cb] px-3 py-1.5 rounded-full cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-bold text-[#004227] bg-[#E8FEDF] border border-[#B3F4CB] px-3 py-1.5 rounded-full cursor-pointer"
             >
               <ArrowLeft size={14} />
               <span>Seguir agregando</span>
             </button>
-            <span className="text-xs font-bold text-[#1b1b1b] font-mono">
+            <span className="text-xs font-bold text-[#111827] font-mono">
               Total: ${getTotal().toFixed(2)}
             </span>
           </div>
 
-
-          
           {/* CABECERA DETALLE DEL PEDIDO */}
-          <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"px-4 py-2 flex justify-between items-center shrink-0 gap-2"}}>
+          <div className="px-4 py-2.5 border-b border-[#E3E3E3] bg-white flex justify-between items-center shrink-0 gap-2">
             {/* Left: Items + count */}
-            <UiBox {...{"className":"flex items-center gap-2"}}>
-              <UiText {...{"size":"2","weight":"bold","color":"gray","highContrast":true}}>Items</UiText>
-              <UiText {...{"color":"blue","size":"1","weight":"bold","className":"px-2 py-0.5 select-none"}}>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-[#111827]">Detalle</span>
+              <span className="px-2 py-0.5 rounded-full bg-[#E8FEDF] text-[#004227] text-xs font-extrabold tabular-nums select-none">
                 {cart.reduce((acc, it) => acc + it.quantity, 0)}
-              </UiText>
-            </UiBox>
+              </span>
+            </div>
 
             {/* Right: Descuento, Guardar Borrador, Vaciar */}
-            <UiBox {...{"className":"flex items-center gap-2"}}>
-              <UiButton
+            <div className="flex items-center gap-1.5">
+              <button
                 type="button"
-                onClick={() => setIsDiscountOpen(prev => !prev)} 
-                {...{"variant":"surface","color":"gray","size":"2","className":"flex items-center gap-1.5 select-none cursor-pointer"}}
+                onClick={() => setIsDiscountOpen(prev => !prev)}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isDiscountOpen || selectedGeneralDiscount
+                    ? 'bg-[#E8FEDF] border-[#0B996F] text-[#004227]'
+                    : 'bg-white border-[#E3E3E3] text-[#374151] hover:border-[#0B996F]'
+                }`}
               >
-                <Tag size={12} {...{"style":{"color":"var(--blue-12)"}}} />
-                <UiText>Descuento</UiText>
-              </UiButton>
-              <UiButton
+                <Tag size={12} className="text-[#0B996F]" />
+                <span>Descuento</span>
+              </button>
+              <button
                 type="button"
-                onClick={suspendSale} 
+                onClick={suspendSale}
                 title="Guardar venta como borrador (F8)"
-                {...{"variant":"surface","color":"gray","size":"2","className":"flex items-center gap-1.5 select-none cursor-pointer"}}
+                className="h-8 px-2.5 rounded-lg border border-[#E3E3E3] bg-white hover:border-[#0B996F] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Bookmark size={12} {...{"style":{"color":"var(--blue-12)"}}} />
-                <UiText>Guardar Borrador (F8)</UiText>
-              </UiButton>
-              <UiButton
+                <Bookmark size={12} className="text-[#0B996F]" />
+                <span className="hidden sm:inline">Borrador (F8)</span>
+              </button>
+              <button
                 type="button"
                 onClick={() => {
                   setCart([]);
                   setResumedDraftId(null);
-                }} 
-                {...{"variant":"surface","color":"red","size":"2","className":"flex items-center gap-1.5 select-none cursor-pointer"}}
+                }}
+                className="h-8 px-2.5 rounded-lg border border-red-200 bg-red-50/70 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
-                <Trash2 size={12} {...{"style":{"color":"var(--red-11)"}}} />
-                <UiText>Vaciar</UiText>
-              </UiButton>
-            </UiBox>
-          </UiCard>
+                <Trash2 size={12} />
+                <span>Vaciar</span>
+              </button>
+            </div>
+          </div>
 
           {/* LISTA CARRITO POS */}
-          <UiBox {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex-1 overflow-y-auto px-4 py-2 custom-scrollbar"}}>
+          <div className="flex-1 overflow-y-auto px-4 divide-y divide-[#F1F5F4] custom-scrollbar bg-white">
             {cart.map((item, idx) => {
               const prod = products.find(p => p.id === item.productId);
+              const imgUrl = getProductImageUrl(prod);
+              const isPlaceholder = imgUrl === '/product.svg';
               return (
-                <UiBox key={idx} {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"py-2.5 flex items-center justify-between gap-3"}}>
-                  {/* Imagen o iniciales */}
-                  <img 
-                    src={getProductImageUrl(prod)} 
-                    {...{"style":{"borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"w-8 h-8 object-cover shrink-0"}}
-                    alt={item.name} 
-                    onError={(e) => {
-                      e.target.src = '/product.svg';
-                    }}
-                  />
+                <div key={idx} className="py-2.5 flex items-center justify-between gap-2.5">
+                  {/* Imagen o placeholder */}
+                  <div className="w-10 h-10 rounded-lg border border-[#E3E3E3] bg-[#F4F7F5] overflow-hidden flex items-center justify-center shrink-0">
+                    {isPlaceholder ? (
+                      <Box size={18} strokeWidth={1.3} className="text-[#8FA0B5]" />
+                    ) : (
+                      <img
+                        src={imgUrl}
+                        className="w-full h-full object-cover"
+                        alt={item.name}
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    )}
+                  </div>
 
                   {/* Nombre, SKU y precio unitario */}
-                  <UiBox {...{"className":"flex-1 min-w-0"}}>
-                    <UiHeading as="h4" {...{"size":"1","weight":"bold","color":"gray","highContrast":true,"className":"truncate"}} title={item.name}>{item.name}</UiHeading>
-                    <UiText as="p" {...{"size":"1","color":"gray","weight":"regular"}}>{prod?.sku || 'SKU N/A'}</UiText>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-xs font-bold text-[#111827] truncate" title={item.name}>{item.name}</h4>
+                    <p className="text-[11px] text-[#6B7280] font-mono">
+                      {prod?.sku || 'SKU'} • ${Number(item.price).toFixed(2)} c/u
+                    </p>
                     {item.discount_value > 0 && (
-                      <UiBox {...{"className":"flex items-center gap-1 mt-0.5 animate-in fade-in duration-200"}}>
-                        <UiText {...{"color":"red","weight":"bold","size":"1","className":"px-1 py-0.5 flex items-center gap-0.5"}}>
-                          <Tag size={8} /> -{item.discount_type === 'PORCENTAJE' ? `${item.discount_value}%` : `$${item.discount_value}`}
-                        </UiText>
-                      </UiBox>
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-600 mt-0.5">
+                        <Tag size={9} /> -{item.discount_type === 'PORCENTAJE' ? `${item.discount_value}%` : `$${item.discount_value}`}
+                      </span>
                     )}
-                  </UiBox>
+                  </div>
 
                   {/* Selector de Cantidad */}
-                  <UiBox {...{"style":{"backgroundColor":"var(--gray-2)","border":"1px solid var(--gray-a6)","borderRadius":"var(--radius-3)"},"className":"flex items-center p-0.5 shrink-0"}}>
-                    <UiButton iconOnly
-                      type="button" 
-                      onClick={() => updateQuantity(item.productId, -1)} 
-                      {...{"color":"gray","className":"w-6 flex items-center justify-center"}}
+                  <div className="flex items-center p-0.5 rounded-lg bg-[#F7F9F8] border border-[#E3E3E3] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(item.productId, -1)}
+                      className="w-6 h-7 rounded-md hover:bg-white text-[#374151] flex items-center justify-center cursor-pointer bg-transparent border-none"
                       title="Disminuir cantidad"
                     >
-                      <Minus size={11} />
-                    </UiButton>
-                    
-                    <UiInput
-                      type="number" 
+                      <Minus size={12} />
+                    </button>
+
+                    <input
+                      type="number"
                       min="1"
-                      value={item.quantity} 
+                      value={item.quantity}
                       onChange={e => {
                         const val = parseInt(e.target.value) || 1;
                         if (prod && prod.type === 'producto' && prod.inventoryType !== 'VIRTUAL' && val > prod.stock) {
@@ -2895,82 +2931,93 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                         }
                         setCart(cart.map(i => i.productId === item.productId ? { ...i, quantity: val } : i));
                       }}
-                      {...{"size":"2","color":"gray","className":"w-10 text-center"}}
+                      className="w-9 h-7 text-center text-xs font-bold font-mono text-[#111827] bg-transparent border-none outline-none"
                     />
 
-                    <UiButton iconOnly
-                      type="button" 
-                      onClick={() => updateQuantity(item.productId, 1)} 
-                      {...{"color":"blue","className":"w-6 flex items-center justify-center"}}
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(item.productId, 1)}
+                      className="w-6 h-7 rounded-md bg-[#0B996F] hover:bg-[#02835c] text-white flex items-center justify-center cursor-pointer border-none"
                       title="Aumentar cantidad"
                     >
-                      <Plus size={11} />
-                    </UiButton>
-                  </UiBox>
+                      <Plus size={12} />
+                    </button>
+                  </div>
 
                   {/* Subtotal, Botón Descuento e Ícono de Eliminar */}
-                  <UiBox {...{"className":"flex items-center gap-2.5 shrink-0"}}>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {(() => {
                       const calcLine = totalsResult.items?.[idx] || item;
                       const lineDiscount = calcLine.monto_descuento_linea || 0;
                       const hasDiscount = lineDiscount > 0 || calcLine.discount_type === 'SIN_IVA' || calcLine.discount_value > 0;
                       return (
                         <>
-                          <UiText {...{"weight":"bold","size":"1","color":"gray","highContrast":true,"className":"text-right min-w-[55px]"}}>
+                          <div className="text-right min-w-[56px]">
                             {hasDiscount && (
-                              <UiText {...{"color":"gray","className":"line-through mr-1.5"}}>${(item.price * item.quantity).toFixed(2)}</UiText>
+                              <span className="block text-[10px] text-[#9CA3AF] line-through tabular-nums">
+                                ${(item.price * item.quantity).toFixed(2)}
+                              </span>
                             )}
-                            ${(calcLine.subtotal_neto_linea ?? (item.price * item.quantity)).toFixed(2)}
-                          </UiText>
-                          <UiButton iconOnly
-                            type="button" 
-                            onClick={() => setSelectedLineItemForDiscount(item)} 
-                            {...mergeThemeProps({"variant":"outline","className":"flex items-center justify-center shrink-0 cursor-pointer"}, {}, (hasDiscount ? {"variant":"solid","color":"red"} : {"variant":"surface","color":"gray"}))}
+                            <span className="text-xs font-extrabold text-[#111827] tabular-nums">
+                              ${(calcLine.subtotal_neto_linea ?? (item.price * item.quantity)).toFixed(2)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLineItemForDiscount(item)}
+                            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                              hasDiscount
+                                ? 'bg-red-600 border-red-600 text-white'
+                                : 'bg-white border-[#E3E3E3] text-[#6B7280] hover:border-[#0B996F] hover:text-[#004227]'
+                            }`}
                             title={hasDiscount ? `Descuento aplicado: -$${(calcLine.monto_descuento_pvp || lineDiscount).toFixed(2)}` : "Descuento del ítem"}
                           >
                             <Percent size={11} />
-                          </UiButton>
+                          </button>
                         </>
                       );
                     })()}
-                    <UiButton iconOnly
-                      type="button" 
-                      onClick={() => removeFromCart(item.productId)} 
-                      {...{"variant":"soft","color":"red","className":"flex items-center justify-center shrink-0 cursor-pointer"}}
+                    <button
+                      type="button"
+                      onClick={() => removeFromCart(item.productId)}
+                      className="w-7 h-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-100 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                       title="Eliminar del carrito"
                     >
-                      <Trash2 size={13} />
-                    </UiButton>
-                  </UiBox>
-                </UiBox>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
               );
             })}
             {cart.length === 0 && (
-              <UiBox {...{"style":{"color":"var(--gray-11)"},"className":"flex flex-col items-center justify-center h-full text-center py-16"}}>
-                <ShoppingCart size={36} {...{"style":{"color":"var(--blue-12)"},"className":"opacity-20 mb-2 animate-pulse"}} />
-                <UiText as="p" {...{"size":"1","className":"italic"}}>Carrito de Venta Vacío</UiText>
-              </UiBox>
+              <div className="flex flex-col items-center justify-center h-full text-center py-16 text-[#9CA3AF]">
+                <div className="w-14 h-14 rounded-2xl bg-[#F4F7F5] border border-[#E3E3E3] flex items-center justify-center mb-3">
+                  <ShoppingCart size={26} className="text-[#0B996F]/45" />
+                </div>
+                <p className="text-sm font-semibold text-[#4B5563]">Carrito vacío</p>
+                <p className="text-xs text-[#9CA3AF] mt-0.5">Selecciona productos o escanea un código para comenzar</p>
+              </div>
             )}
-          </UiBox>
+          </div>
 
-          {/* ACCIONES Y TOTALES */}
-          <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)","backgroundColor":"var(--blue-3)"},"className":"p-4 space-y-4 shrink-0"})}>
+          {/* ACCIONES Y TOTALES (Estilo Brevo limpio) */}
+          <div className="p-4 space-y-3.5 shrink-0 bg-[#F7F9F8] border-t border-[#E3E3E3]">
             {/* DESCUENTO CARD */}
             {isDiscountOpen && (
-              <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"p-3 space-y-2 animate-in slide-in-from-top-2 duration-200"}}>
-                <UiBox {...{"className":"flex justify-between items-center"}}>
-                  <UiText {...{"size":"1","weight":"bold","color":"gray","highContrast":true}}>Descuento General</UiText>
-                  <UiButton iconOnly
+              <div className="p-3 rounded-xl bg-white border border-[#E3E3E3] space-y-2 animate-in slide-in-from-top-2 duration-150">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-bold text-[#111827]">Descuento General</span>
+                  <button
                     type="button"
-                    onClick={() => { setIsDiscountOpen(false); setSelectedGeneralDiscount(null); }} 
-                    {...{"color":"gray"}}
+                    onClick={() => { setIsDiscountOpen(false); setSelectedGeneralDiscount(null); }}
+                    className="p-1 text-[#6B7280] hover:text-[#111827] cursor-pointer bg-transparent border-none"
                   >
-                    <X size={12} />
-                  </UiButton>
-                </UiBox>
-                <UiBox {...{"className":"space-y-2"}}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="space-y-2">
                   <UiSelect
-                    value={selectedGeneralDiscount?.id || ''} 
+                    value={selectedGeneralDiscount?.id || ''}
                     onChange={e => {
                       const discId = e.target.value;
                       if (!discId) {
@@ -2994,8 +3041,10 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                           setSelectedGeneralDiscount(disc);
                         }
                       }
-                    }} 
-                    {...{"size":"2","color":"gray","className":"w-full cursor-pointer"}}
+                    }}
+                    size="2"
+                    color="gray"
+                    className="w-full cursor-pointer"
                   >
                     <option value="">-- Sin Descuento General --</option>
                     {getActiveDiscounts('VENTA').map(d => (
@@ -3006,75 +3055,78 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                   </UiSelect>
 
                   {selectedGeneralDiscount && (
-                    <UiBox {...{"style":{"color":"var(--gray-11)","backgroundColor":"var(--indigo-3)","borderRadius":"var(--radius-3)","border":"1px solid var(--gray-a6)"},"className":"flex justify-between items-center p-2"}}>
-                      <UiText>Aplicado: <strong>{selectedGeneralDiscount.nombre}</strong></UiText>
-                      <UiButton
-                        type="button" 
-                        onClick={() => setSelectedGeneralDiscount(null)} 
-                        {...{"color":"red","className":"cursor-pointer"}}
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-[#E8FEDF] border border-[#B3F4CB] text-xs text-[#004227]">
+                      <span>Aplicado: <strong>{selectedGeneralDiscount.nombre}</strong></span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedGeneralDiscount(null)}
+                        className="text-xs font-bold text-red-600 hover:underline cursor-pointer bg-transparent border-none"
                       >
                         Quitar
-                      </UiButton>
-                    </UiBox>
+                      </button>
+                    </div>
                   )}
-                </UiBox>
-              </UiCard>
+                </div>
+              </div>
             )}
 
-            <UiBox {...{"className":"space-y-2"}}>
-              <UiBox {...mergeThemeProps({"style":{"color":"var(--gray-12)"},"className":"flex justify-between"})}>
-                <UiText>Subtotal Bruto</UiText>
-                <UiText>${getSubtotal().toFixed(2)}</UiText>
-              </UiBox>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between text-[#4B5563]">
+                <span>Subtotal Bruto</span>
+                <span className="font-mono font-semibold text-[#111827]">${getSubtotal().toFixed(2)}</span>
+              </div>
               {productDiscountsTotal > 0 && (
-                <UiBox {...{"style":{"color":"var(--red-11)"},"className":"flex justify-between"}}>
-                  <UiText>Descuentos por Producto</UiText>
-                  <UiText>-${productDiscountsTotal.toFixed(2)}</UiText>
-                </UiBox>
+                <div className="flex justify-between text-red-600 font-medium">
+                  <span>Descuentos por Producto</span>
+                  <span className="font-mono">-${productDiscountsTotal.toFixed(2)}</span>
+                </div>
               )}
               {getDiscountAmount() > 0 && (
-                <UiBox {...{"style":{"color":"var(--red-11)"},"className":"flex justify-between"}}>
-                  <UiText>Descuento General</UiText>
-                  <UiText>-${getDiscountAmount().toFixed(2)}</UiText>
-                </UiBox>
+                <div className="flex justify-between text-red-600 font-medium">
+                  <span>Descuento General</span>
+                  <span className="font-mono">-${getDiscountAmount().toFixed(2)}</span>
+                </div>
               )}
-              <UiBox {...mergeThemeProps({"style":{"color":"var(--gray-12)"},"className":"flex justify-between"})}>
-                <UiText>Impuestos (IVA)</UiText>
-                <UiText>${getIva().toFixed(2)}</UiText>
-              </UiBox>
-              <UiBox {...mergeThemeProps({"style":{"borderTop":"1px solid var(--gray-a6)","color":"var(--gray-12)"},"className":"flex justify-between pt-2.5"})}>
-                <UiText>TOTAL A PAGAR</UiText>
-                <UiText {...{"color":"blue","size":"6","className":"tabular-nums"}}>${getTotal().toFixed(2)}</UiText>
-              </UiBox>
-            </UiBox>
+              <div className="flex justify-between text-[#4B5563]">
+                <span>Impuestos (IVA)</span>
+                <span className="font-mono font-semibold text-[#111827]">${getIva().toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between items-baseline pt-2.5 mt-1 border-t border-[#E3E3E3]">
+                <span className="text-xs font-extrabold tracking-wide text-[#111827]">TOTAL A PAGAR</span>
+                <span className="text-2xl font-extrabold text-[#004227] tabular-nums font-mono">
+                  ${getTotal().toFixed(2)}
+                </span>
+              </div>
+            </div>
 
-            <UiBox {...{"className":"flex gap-2.5 mt-4 pt-1"}}>
-              <UiButton
-                type="button" 
+            <div className="flex gap-2 pt-0.5">
+              <button
+                type="button"
                 onClick={playCashRegisterSound}
-                {...{"variant":"surface","color":"blue","className":"flex-1 flex items-center justify-center gap-1.5"}}
+                className="flex-1 h-11 px-3 rounded-xl bg-white border border-[#E3E3E3] hover:border-[#0B996F] hover:text-[#004227] text-[#374151] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 title="Simular Apertura de Gaveta de Dinero"
               >
-                <Unlock size={13} {...{"style":{"color":"var(--blue-12)"}}} /> Abrir Gaveta
-              </UiButton>
-              <UiButton
-                type="button" 
+                <Unlock size={14} className="text-[#0B996F]" />
+                <span>Gaveta</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   if (!validarCobro()) return;
-                  // Entrar a la pantalla inline de Cobro e Impresión
                   setReceivedAmount('');
                   setPosPaymentMethod('efectivo');
                   setPaymentRefCode('');
                   setShowPaymentScreen(true);
                 }}
-                {...{"variant":"solid","color":"blue","className":"flex-[2] flex items-center justify-center gap-2"}}
+                className="flex-[2.2] h-11 px-4 rounded-xl bg-[#0B996F] hover:bg-[#02835c] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer border-none transition-colors active:scale-[0.99]"
               >
-                <Sparkles size={13} /> Cobrar (F12)
-              </UiButton>
-            </UiBox>
-          </UiBox>
+                <Sparkles size={15} />
+                <span>Cobrar (F12)</span>
+              </button>
+            </div>
+          </div>
 
-          </UiCard>
+        </div>
 
         </UiBox>
         )}
@@ -3089,19 +3141,20 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
             onClick={() => setIsConfigOpen(false)}
           />
           {/* Drawer Panel */}
-          <UiBox {...mergeThemeProps({"style":{"borderLeft":"1px solid var(--gray-a6)"},"className":"fixed top-0 right-0 h-full w-80 z-[130] flex flex-col animate-in slide-in-from-right duration-300"}, {}, {"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-11)"}})}>
-            <UiBox {...mergeThemeProps({"style":{"borderBottom":"1px solid var(--gray-a6)","backgroundColor":"var(--blue-3)"},"className":"p-4 flex items-center justify-between shrink-0"})}>
-              <UiBox {...{"className":"flex items-center gap-2"}}>
-                <Settings size={16} {...{"style":{"color":"var(--gray-11)"}}} />
-                <UiHeading as="h3" {...{"size":"1","weight":"bold"}}>Gestión del POS</UiHeading>
-              </UiBox>
-              <UiButton iconOnly
-                onClick={() => setIsConfigOpen(false)} 
-                {...{"variant":"surface","color":"blue"}}
+          <div className="fixed top-0 right-0 h-full w-80 z-[130] flex flex-col bg-white border-l border-[#E3E3E3] text-[#111827] animate-in slide-in-from-right duration-200">
+            <div className="p-4 border-b border-[#E3E3E3] bg-[#F7F9F8] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Settings size={16} className="text-[#0B996F]" />
+                <h3 className="text-sm font-bold text-[#111827]">Gestión del POS</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsConfigOpen(false)}
+                className="w-8 h-8 rounded-lg border border-[#E3E3E3] bg-white hover:border-[#0B996F] text-[#374151] flex items-center justify-center cursor-pointer"
               >
-                <X size={16} />
-              </UiButton>
-            </UiBox>
+                <X size={15} />
+              </button>
+            </div>
             
             <UiBox {...{"className":"flex-1 overflow-y-auto p-5 space-y-6 custom-scrollbar"}}>
               <UiBox {...{"className":"space-y-2"}}>
@@ -3110,14 +3163,14 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                   <UiButton
                     type="button"
                     onClick={() => setPosConfig(prev => ({ ...prev, viewType: 'grid' }))}
-                    {...mergeThemeProps({"size":"2","variant":"outline"}, {}, (posConfig.viewType === 'grid' ? {"variant":"solid","color":"blue"} : {"variant":"surface","color":"gray"}))}
+                    {...mergeThemeProps({"size":"2","variant":"outline"}, {}, (posConfig.viewType === 'grid' ? {"variant":"solid","color":"green"} : {"variant":"surface","color":"gray"}))}
                   >
                     Grid
                   </UiButton>
                   <UiButton
                     type="button"
                     onClick={() => setPosConfig(prev => ({ ...prev, viewType: 'list' }))}
-                    {...mergeThemeProps({"size":"2","variant":"outline"}, {}, (posConfig.viewType === 'list' ? {"variant":"solid","color":"blue"} : {"variant":"surface","color":"gray"}))}
+                    {...mergeThemeProps({"size":"2","variant":"outline"}, {}, (posConfig.viewType === 'list' ? {"variant":"solid","color":"green"} : {"variant":"surface","color":"gray"}))}
                   >
                     Lista
                   </UiButton>
@@ -3197,7 +3250,7 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                 <UiButton
                   type="button"
                   onClick={() => setPosConfig(prev => ({ ...prev, showStock: !prev.showStock }))}
-                  {...mergeThemeProps({"size":"2","variant":"outline","className":"w-full flex items-center justify-between"}, {}, (posConfig.showStock ? {"variant":"solid","color":"blue"} : {"variant":"soft","color":"gray"}))}
+                  {...mergeThemeProps({"size":"2","variant":"outline","className":"w-full flex items-center justify-between"}, {}, (posConfig.showStock ? {"variant":"solid","color":"green"} : {"variant":"soft","color":"gray"}))}
                 >
                   <UiText {...{"className":"flex items-center gap-1.5"}}>
                     <Eye size={14} /> Mostrar Stock
@@ -3206,7 +3259,7 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                 </UiButton>
               </UiBox>
             </UiBox>
-          </UiBox>
+          </div>
         </>
       )}
 
@@ -4270,41 +4323,41 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
               setModalTab('all');
             }}></UiBox>
             
-            <UiBox style={{ backgroundColor: 'var(--color-panel-solid)', borderRadius: 'var(--radius-3)', border: '1px solid var(--gray-a6)', boxShadow: 'var(--shadow-5)' }} className="relative w-full max-w-4xl h-[85vh] max-h-[640px] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-              
+            <div className="relative w-full max-w-5xl h-[85vh] max-h-[680px] flex flex-col overflow-hidden rounded-2xl bg-white border border-[#E3E3E3] shadow-2xl animate-in zoom-in-95 duration-200">
+
               {/* HEADER DEL MODAL: Título y Buscador */}
-              <UiBox {...{"style":{"borderBottom":"1px solid var(--gray-a6)","backgroundColor":"var(--gray-2)"},"className":"p-4 flex items-center justify-between gap-4 shrink-0"}}>
-                <UiBox {...{"className":"flex items-center gap-2 shrink-0"}}>
-                  <SlidersHorizontal size={18} {...{"style":{"color":"var(--blue-12)"}}} />
-                  <UiText {...{"weight":"bold","size":"2","color":"gray","highContrast":true}}>Buscador Profesional</UiText>
-                </UiBox>
- 
+              <div className="px-4 py-3 border-b border-[#E3E3E3] bg-[#F7F9F8] flex items-center justify-between gap-4 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <SlidersHorizontal size={17} className="text-[#0B996F]" />
+                  <span className="font-bold text-sm text-[#111827]">Catálogo Completo POS</span>
+                </div>
+
                 {/* Input Buscador */}
-                <UiBox {...{"className":"flex-1 max-w-md relative"}}>
-                  <UiCard {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex items-center gap-2 px-3 h-10"}}>
-                    <Search size={16} {...{"style":{"color":"var(--blue-12)"},"className":"shrink-0"}} />
-                    <UiInput
-                      type="text" 
-                      placeholder="Buscar por nombre, SKU o código..." 
+                <div className="flex-1 max-w-md relative">
+                  <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-white border border-[#E3E3E3] focus-within:border-[#0B996F] transition-colors">
+                    <Search size={15} className="text-[#0B996F] shrink-0" />
+                    <input
+                      type="text"
+                      placeholder="Buscar por nombre, SKU, marca o código..."
                       value={modalSearch}
                       onChange={e => setModalSearch(e.target.value)}
-                      {...{"size":"2","color":"gray","className":"w-full"}}
+                      className="w-full bg-transparent text-sm text-[#111827] placeholder:text-[#9CA3AF] outline-none border-none"
                       autoFocus
                     />
                     {modalSearch && (
-                      <UiButton iconOnly
+                      <button
                         type="button"
                         onClick={() => setModalSearch('')}
-                        {...{"color":"gray"}}
+                        className="p-1 text-[#6B7280] hover:text-[#111827] cursor-pointer bg-transparent border-none"
                       >
                         <X size={14} />
-                      </UiButton>
+                      </button>
                     )}
-                  </UiCard>
-                </UiBox>
- 
+                  </div>
+                </div>
+
                 {/* Botón de Cerrar */}
-                <UiButton iconOnly
+                <button
                   type="button"
                   onClick={() => {
                     setIsSearchModalOpen(false);
@@ -4313,200 +4366,163 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                     setModalBrand('all');
                     setModalWh('all');
                     setModalTab('all');
-                  }} 
-                  {...{"color":"gray","className":"cursor-pointer"}}
+                  }}
+                  className="w-9 h-9 rounded-xl border border-[#E3E3E3] bg-white hover:border-[#0B996F] text-[#374151] flex items-center justify-center cursor-pointer"
                 >
-                  <X size={20} />
-                </UiButton>
-              </UiBox>
+                  <X size={18} />
+                </button>
+              </div>
 
               {/* CUERPO DEL MODAL: Sidebar Izquierda + Resultados Derecha */}
-              <UiBox {...{"className":"flex flex-1 overflow-hidden min-h-0"}}>
-                
+              <div className="flex flex-1 overflow-hidden min-h-0">
+
                 {/* SIDEBAR DE FILTROS */}
-                <UiBox {...{"style":{"borderRight":"1px solid var(--gray-a6)","backgroundColor":"var(--gray-2)"},"className":"w-[200px] overflow-y-auto p-3 flex flex-col gap-4 custom-scrollbar"}}>
-                  
+                <div className="w-[210px] border-r border-[#E3E3E3] bg-[#F7F9F8] overflow-y-auto p-3 flex flex-col gap-4 custom-scrollbar shrink-0">
+
                   {/* Filtro Rápido */}
-                  <UiBox {...{"className":"space-y-1"}}>
-                    <UiHeading as="h4" {...{"size":"1","weight":"bold","color":"gray","className":"px-2"}}>Filtros Rápidos</UiHeading>
-                    <UiButton
+                  <div className="space-y-1">
+                    <h4 className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">Filtros Rápidos</h4>
+                    <button
                       type="button"
                       onClick={() => { setModalTab('all'); }}
-                      {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalTab === 'all' ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border-none transition-colors ${
+                        modalTab === 'all' ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                      }`}
                     >
                       Todos los Productos
-                    </UiButton>
-                    <UiButton
+                    </button>
+                    <button
                       type="button"
                       onClick={() => { setModalTab('best_sellers'); }}
-                      {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalTab === 'best_sellers' ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border-none transition-colors ${
+                        modalTab === 'best_sellers' ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                      }`}
                     >
                       Más Vendidos
-                    </UiButton>
-                  </UiBox>
+                    </button>
+                  </div>
 
                   {/* Categorías */}
-                  <UiBox {...{"className":"space-y-1"}}>
-                    <UiHeading as="h4" {...{"size":"1","weight":"bold","color":"gray","className":"px-2"}}>Categorías</UiHeading>
-                    <UiButton
+                  <div className="space-y-1">
+                    <h4 className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">Categorías</h4>
+                    <button
                       type="button"
                       onClick={() => setModalCat('all')}
-                      {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalCat === 'all' ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border-none transition-colors ${
+                        modalCat === 'all' ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                      }`}
                     >
-                      Todas ({products.length})
-                    </UiButton>
+                      Todas ({products.filter(isSellable).length})
+                    </button>
                     {categoriesWithCount.map(cat => (
-                      <UiButton
+                      <button
                         key={cat.name}
                         type="button"
                         onClick={() => setModalCat(cat.name)}
-                        {...mergeThemeProps({"size":"2","className":"w-full text-left flex items-center justify-between"}, {}, (modalCat === cat.name ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between cursor-pointer border-none transition-colors ${
+                          modalCat === cat.name ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                        }`}
                       >
-                        <UiText {...{"className":"truncate pr-1"}}>{cat.name}</UiText>
-                        <UiText {...{"size":"1","weight":"bold","color":"gray","className":"shrink-0"}}>{cat.count}</UiText>
-                      </UiButton>
+                        <span className="truncate pr-1">{cat.name}</span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/80 text-[#4B5563] shrink-0">{cat.count}</span>
+                      </button>
                     ))}
-                  </UiBox>
+                  </div>
 
                   {/* Marcas */}
-                  <UiBox {...{"className":"space-y-1"}}>
-                    <UiHeading as="h4" {...{"size":"1","weight":"bold","color":"gray","className":"px-2"}}>Marcas</UiHeading>
-                    <UiButton
+                  <div className="space-y-1">
+                    <h4 className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">Marcas</h4>
+                    <button
                       type="button"
                       onClick={() => setModalBrand('all')}
-                      {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalBrand === 'all' ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border-none transition-colors ${
+                        modalBrand === 'all' ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                      }`}
                     >
                       Todas
-                    </UiButton>
+                    </button>
                     {brands.filter(b => b !== 'all').map(brand => (
-                      <UiButton
+                      <button
                         key={brand}
                         type="button"
                         onClick={() => setModalBrand(brand)}
-                        {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalBrand === brand ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold truncate cursor-pointer border-none transition-colors ${
+                          modalBrand === brand ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                        }`}
                       >
                         {brand}
-                      </UiButton>
+                      </button>
                     ))}
-                  </UiBox>
+                  </div>
 
                   {/* Bodegas */}
-                  <UiBox {...{"className":"space-y-1"}}>
-                    <UiHeading as="h4" {...{"size":"1","weight":"bold","color":"gray","className":"px-2"}}>Bodegas</UiHeading>
-                    <UiButton
+                  <div className="space-y-1">
+                    <h4 className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">Bodegas</h4>
+                    <button
                       type="button"
                       onClick={() => setModalWh('all')}
-                      {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalWh === 'all' ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border-none transition-colors ${
+                        modalWh === 'all' ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                      }`}
                     >
                       Todas
-                    </UiButton>
+                    </button>
                     {warehouses.filter(w => w !== 'all').map(wh => (
-                      <UiButton
+                      <button
                         key={wh}
                         type="button"
                         onClick={() => setModalWh(wh)}
-                        {...mergeThemeProps({"size":"2","className":"w-full text-left"}, {}, (modalWh === wh ? {"variant":"soft","color":"blue"} : {"color":"gray"}))}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold truncate cursor-pointer border-none transition-colors ${
+                          modalWh === wh ? 'bg-[#E8FEDF] text-[#004227]' : 'bg-transparent text-[#374151] hover:bg-white'
+                        }`}
                       >
                         {wh}
-                      </UiButton>
+                      </button>
                     ))}
-                  </UiBox>
+                  </div>
 
-                </UiBox>
+                </div>
 
-                {/* RESULTADOS DE BÚSQUEDA */}
-                <UiBox {...{"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"flex-1 p-4 overflow-y-auto custom-scrollbar select-none"}}>
+                {/* RESULTADOS DE BÚSQUEDA (Usa PosProductCard unificado) */}
+                <div className="flex-1 p-4 bg-[#F7F9F8] overflow-y-auto custom-scrollbar select-none">
                   {finalModalProducts.length === 0 ? (
-                    <UiBox {...{"style":{"color":"var(--gray-11)"},"className":"flex flex-col items-center justify-center py-20"}}>
-                      <Box size={40} {...{"className":"opacity-30 mb-2"}} />
-                      <UiText as="p" {...{"size":"1","className":"italic"}}>No se encontraron productos.</UiText>
-                    </UiBox>
+                    <div className="flex flex-col items-center justify-center py-20 text-[#6B7280]">
+                      <Box size={40} className="opacity-30 mb-2" />
+                      <p className="text-xs font-medium">No se encontraron productos.</p>
+                    </div>
                   ) : (
-                    <UiBox {...{"className":"grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"}}>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pt-2 pr-1">
                       {finalModalProducts.map(p => {
                         const isOutOfStock = p.type === 'producto' && productKind(p) !== 'COMBO' && p.inventoryType !== 'VIRTUAL' && p.stock <= 0;
                         const minStk = p.minStock !== undefined ? Number(p.minStock) : 2;
                         const isLowStock = p.type === 'producto' && productKind(p) !== 'COMBO' && p.inventoryType !== 'VIRTUAL' && p.stock <= minStk && p.stock > 0;
-                        
                         const cartItem = cart.find(item => item.productId === p.id);
                         const quantityInCart = cartItem ? cartItem.quantity : 0;
-                        
-                        let stockDotColor = {"style":{"backgroundColor":"var(--green-9)"}};
-                        if (isOutOfStock) stockDotColor = {"style":{"backgroundColor":"var(--red-9)"}};
-                        else if (isLowStock) stockDotColor = {"style":{"backgroundColor":"var(--amber-9)"}};
-
-                        const imgUrl = getProductImageUrl(p);
-                        const isImgPlaceholder = imgUrl === '/product.svg';
 
                         return (
-                          <UiCard
+                          <PosProductCard
                             key={p.id}
-                            onClick={() => {
+                            product={p}
+                            imageUrl={getProductImageUrl(p)}
+                            quantity={quantityInCart}
+                            outOfStock={isOutOfStock}
+                            lowStock={isLowStock}
+                            onAdd={() => {
                               if (!isOutOfStock) {
                                 addToCart(p);
                                 if (navigator.vibrate) navigator.vibrate(10);
                               }
                             }}
-                            {...mergeThemeProps({"className":"p-2 flex flex-col justify-between cursor-pointer relative"}, {}, (isOutOfStock ? {"style":{"backgroundColor":"var(--gray-2)"},"className":"cursor-not-allowed"} : {"style":{"backgroundColor":"var(--color-panel-solid)"},"className":"active:scale-98"}))}
-                            style={{ height: '150px' }}
-                          >
-                            {quantityInCart > 0 && (
-                              <UiBox {...{"style":{"backgroundColor":"var(--blue-9)","color":"var(--color-background)","borderRadius":"var(--radius-3)"},"className":"absolute top-1 right-1 w-5 h-5 flex items-center justify-center z-20"}}>
-                                {quantityInCart}
-                              </UiBox>
-                            )}
-
-                            {/* Top row: Image & SKU Badge */}
-                            <UiBox {...{"style":{"borderRadius":"var(--radius-3)","backgroundColor":"var(--gray-2)"},"className":"w-full h-[75px] overflow-hidden relative flex items-center justify-center shrink-0"}}>
-                              <UiBox {...mergeThemeProps({"className":"w-full h-full"}, {}, (isOutOfStock ? {"className":"opacity-40"} : {}))}>
-                                {isImgPlaceholder ? (
-                                  <UiBox {...{"style":{"backgroundColor":"var(--color-panel-solid)","color":"var(--gray-11)"},"className":"w-full h-full flex items-center justify-center"}}>
-                                    <Box size={32} strokeWidth={1} />
-                                  </UiBox>
-                                ) : (
-                                  <img src={imgUrl} {...{"className":"w-full h-full object-cover"}} alt={p.name} />
-                                )}
-                              </UiBox>
-
-                              {/* SKU Badge */}
-                              <UiBox {...{"style":{"borderRadius":"var(--radius-3)","backgroundColor":"var(--gray-2)"},"className":"absolute top-0 left-0 px-2 py-0.5 flex items-center gap-1 z-10"}}>
-                                <UiText {...mergeThemeProps({"className":"w-1.5 h-1.5"}, {}, resolveThemeProps(stockDotColor))}></UiText>
-                                <UiText {...{"weight":"regular","size":"1","color":"gray","highContrast":true,"className":"truncate max-w-[60px]"}}>{p.sku}</UiText>
-                              </UiBox>
-
-                              {/* Sin Stock text overlay */}
-                              {isOutOfStock && (
-                                <UiBox {...{"className":"absolute inset-0 flex items-center justify-center z-15 pointer-events-none"}}>
-                                  <UiText {...{"size":"1","weight":"bold","color":"blue"}}>SIN STOCK</UiText>
-                                </UiBox>
-                              )}
-                            </UiBox>
-
-                            {/* Bottom row: Info & Price */}
-                            <UiBox {...{"className":"mt-1 flex flex-col justify-between flex-1"}}>
-                              <UiHeading as="h5" {...mergeThemeProps({"size":"1","weight":"bold","className":"leading-tight line-clamp-2 text-left"}, {}, (isOutOfStock ? {"color":"gray"} : {"color":"gray","highContrast":true}))}>
-                                {p.name}
-                              </UiHeading>
-                              <UiBox {...{"className":"flex items-center justify-between gap-1 mt-0.5"}}>
-                                <UiText {...{"size":"1","color":"gray","weight":"regular","className":"truncate max-w-[60px]"}}>
-                                  {p.inventoryType === 'VIRTUAL' ? 'Virtual' : `Stock: ${p.stock}`}
-                                </UiText>
-                                <UiText {...mergeThemeProps({"size":"1","weight":"regular"}, {}, (isOutOfStock ? {"color":"red"} : {"color":"blue"}))}>
-                                  ${Number(p.price).toFixed(2)}
-                                </UiText>
-                              </UiBox>
-                            </UiBox>
-
-                          </UiCard>
+                          />
                         );
                       })}
-                    </UiBox>
+                    </div>
                   )}
-                </UiBox>
+                </div>
 
-              </UiBox>
+              </div>
 
-            </UiBox>
+            </div>
           </UiBox>
         );
       })()}

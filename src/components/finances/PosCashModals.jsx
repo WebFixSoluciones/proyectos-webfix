@@ -208,7 +208,7 @@ export function PosOpeningScreen({
             <UiButton
               type="submit"
               variant="solid"
-              color="blue"
+              color="green"
               disabled={isOpening}
               className="flex-1 flex items-center justify-center gap-2 cursor-pointer"
             >
