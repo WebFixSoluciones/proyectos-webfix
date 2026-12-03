@@ -18,6 +18,8 @@ import { verifyPurchaseSriXml } from '../../services/purchaseSriVerification';
 import { parsePurchaseInvoiceXml, matchesCompanyRuc } from '../../services/purchaseXml';
 import { analizarComprobanteConGemini, mapGeminiItemsToPurchaseItems } from '../../services/geminiService';
 import { buildPurchaseCreatedProductPayload } from '../../utils/purchaseProductHelpers';
+import { matchProductsByQuery } from '../../utils/kardexHelpers';
+import LineProductSearchPicker from './LineProductSearchPicker';
 import { sincronizarCompra } from '../../services/integracionFinanzasService';
 import { getCuentas } from '../../services/bancosService';
 import { auth } from '../../firebase';
@@ -757,9 +759,7 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
     t.type !== 'cliente' && (supplierSearch ? (t.name?.toLowerCase().includes(supplierSearch.toLowerCase()) || t.ruc?.includes(supplierSearch)) : true)
   ).slice(0, 6);
 
-  const filteredProducts = allProducts.filter(p =>
-    tracksStock(p) && (!productSearch || p.name?.toLowerCase().includes(productSearch.toLowerCase()) || p.sku?.toLowerCase().includes(productSearch.toLowerCase()))
-  ).slice(0, 8);
+  const filteredProducts = matchProductsByQuery(allProducts, productSearch, 10);
 
   return createThemedPortal(
     <UiBox className="erp-dialog-overlay fixed inset-0 z-[300] flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
@@ -1200,28 +1200,12 @@ export default function PurchaseForm({ tx, onClose, thirdParties = [], products 
                             <UiBox {...{"style":{"color":"var(--gray-12)"}}}>{item.name}</UiBox>
                             {item.sku && <UiBox {...{"style":{"color":"var(--gray-11)"}}} className="text-[11px] font-mono">{item.sku}</UiBox>}
                             {form.purchaseType === 'con_inventario' && (
-                              <div className="flex items-center gap-1.5 mt-1">
-                                <UiSelect
-                                  value={item.skipInventory ? '__SKIP_INVENTORY__' : (item.productId || '')}
-                                  onChange={e => handleItemChange(idx, 'productId', e.target.value)}
-                                  aria-label={`Producto de inventario para ${item.name}`}
-                                  {...{"size":"2","color":"gray","className":"flex-1 min-w-0"}}
-                                >
-                                  <option value="">Asignar producto de inventario…</option>
-                                  <option value="__SKIP_INVENTORY__">— Sin inventario (solo gasto / no suma stock) —</option>
-                                  {allProducts.filter(tracksStock).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku || p.id}</option>)}
-                                </UiSelect>
-                                {!item.productId && !item.skipInventory && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openCreateProductForItem(idx)}
-                                    title="Crear este producto en inventario con su costo exacto y vincularlo"
-                                    className="px-2 py-1 rounded-lg border border-[#b3f4cb] bg-[#e8fedf] hover:bg-[#d1fae5] text-[#004227] text-[11px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    + Crear
-                                  </button>
-                                )}
-                              </div>
+                              <LineProductSearchPicker
+                                item={item}
+                                products={allProducts}
+                                onSelectValue={(val) => handleItemChange(idx, 'productId', val)}
+                                onCreateNew={() => openCreateProductForItem(idx)}
+                              />
                             )}
                             {item.skipInventory && (
                               <div className="mt-1 text-[11px] font-medium text-[#696969]">
