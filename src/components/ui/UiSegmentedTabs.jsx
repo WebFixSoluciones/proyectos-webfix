@@ -11,15 +11,16 @@ export function UiSegmentedTabs({ items = [], value, onChange, className }) {
       className={cn('inline-flex flex-wrap items-center gap-1 bg-[#f4f4f5] p-1 rounded-[10px]', className)}
     >
       {items.map((tab) => {
-        const active = value === tab.id;
+        const tabId = tab.id !== undefined ? tab.id : tab.value;
+        const active = value === tabId;
         const TabIcon = tab.icon;
         return (
           <button
-            key={tab.id}
+            key={tabId}
             type="button"
             role="tab"
             aria-selected={active}
-            onClick={() => onChange?.(tab.id)}
+            onClick={() => onChange?.(tabId)}
             className={cn(
               'h-[30px] px-3 rounded-[8px] text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer select-none',
               active

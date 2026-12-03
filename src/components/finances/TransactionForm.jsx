@@ -26,7 +26,7 @@ import { validarIdentificacion, generarFacturaXML, simularTransmisionSRI, consul
 import { firmarComprobanteXML } from '../../services/xadesSigner';
 import { registerTransactionInventory } from '../../services/inventoryLedger';
 import { validateCartStock, taxRateFor, isSellable } from '../../services/productModel';
-import { calculateTransactionTotals, isDiscountScheduleActive } from '../../services/discountCalcService';
+import { calculateTransactionTotals, isDiscountScheduleActive, doesPromotionMatchProduct } from '../../services/discountCalcService';
 import { sincronizarVenta, sincronizarCompra } from '../../services/integracionFinanzasService';
 import { getCuentas } from '../../services/bancosService';
 import RidePreviewModal from './RidePreviewModal';
@@ -257,42 +257,21 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
   };
 
   const getAvailableDiscountsForLineItem = (item) => {
-    const hoy = getEcuadorDateString();
     const prod = products.find(p => p.id === item.productId);
-    
+
     const activeProductDiscounts = (discounts || []).filter(d => {
       return (d.alcance === 'PRODUCTO' || !d.alcance) && isDiscountScheduleActive(d);
     });
 
-    const activeLinePromotions = (promotions || []).filter(p => {
-      if (!p.activo || p.fecha_inicio > hoy || p.fecha_fin < hoy) return false;
-      
-      if (p.dias_validos && p.dias_validos.length > 0) {
-        const formatterDayPromo = new Intl.DateTimeFormat('es-EC', { weekday: 'short', timeZone: 'America/Guayaquil' });
-        let rawDayPromo = formatterDayPromo.format(new Date()).toUpperCase();
-        rawDayPromo = rawDayPromo.replace(/\./g, '').normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        const dayMapPromo = {
-          'LUN': 'LUN', 'MAR': 'MAR', 'MIE': 'MIE', 'JUE': 'JUE', 'VIE': 'VIE', 'SAB': 'SAB', 'DOM': 'DOM',
-          'LU': 'LUN', 'MA': 'MAR', 'MI': 'MIE', 'JU': 'JUE', 'VI': 'VIE', 'SA': 'SAB', 'DO': 'DOM',
-          'LUNES': 'LUN', 'MARTES': 'MAR', 'MIERCOLES': 'MIE', 'JUEVES': 'JUE', 'VIERNES': 'VIE', 'SABADO': 'SAB', 'DOMINGO': 'DOM'
-        };
-        const currentDay = dayMapPromo[rawDayPromo] || rawDayPromo;
-        if (!p.dias_validos.includes(currentDay)) return false;
-      }
-
-      if (p.alcance_aplicacion === 'PRODUCTO_ESPECIFICO' && p.target_id === item.productId) {
-        return true;
-      }
-      if (p.alcance_aplicacion === 'CATEGORIA' && prod && p.target_id === prod.categoria) {
-        return true;
-      }
-      return false;
-    });
+    const activeLinePromotions = (promotions || []).filter(p =>
+      doesPromotionMatchProduct(p, prod, item)
+    );
 
     const mappedPromos = activeLinePromotions.map(promo => {
       const disc = discounts.find(d => d.id === promo.id_descuento);
       if (!disc) return null;
       return {
+        ...disc,
         id: disc.id,
         promotionId: promo.id,
         nombre: `Promo: ${promo.nombre} (${disc.nombre})`,
