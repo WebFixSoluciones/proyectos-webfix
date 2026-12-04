@@ -1,6 +1,7 @@
 import { parseSriAuthorization } from './sriAuthorization.js';
 import { invoiceDescription } from './invoiceLine.js';
 import { calculateTransactionTotals } from './discountCalcService.js';
+import { resolveEmitterForEmission } from '../modules/sri/domain/emissionPoints.js';
 /**
  * Servicio del Core SRI (Ecuador)
  * Maneja validaciones tributarias, generación de clave de acceso, estructura XML y estados del SRI.
@@ -399,8 +400,8 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
     tipoComprobante: '01',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: facturaData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: facturaData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: facturaData.secuencial || '000000001',
     codigoNumerico
   });
@@ -483,13 +484,17 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
       </totalImpuesto>`;
   });
 
-  const estabPadded = String(emisorConfig.establecimiento || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
-  const ptoEmiPadded = String(emisorConfig.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+  const emisor = resolveEmitterForEmission(emisorConfig, {
+    estab: facturaData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: facturaData?.puntoEmision || emisorConfig?.puntoEmision
+  });
+  const estabPadded = emisor.establecimiento;
+  const ptoEmiPadded = emisor.puntoEmision;
   const buyerRucClean = limpiarIdentificacion(terceroData.ruc) || '9999999999999';
   const buyerTipoId = obtenerTipoIdentificacionSRI({ ...terceroData, ruc: buyerRucClean });
-  const rimpeVal = resolveContribuyenteRimpe(emisorConfig);
-  const agenteVal = resolveAgenteRetencion(emisorConfig);
-  const especialVal = resolveContribuyenteEspecial(emisorConfig);
+  const rimpeVal = resolveContribuyenteRimpe(emisor);
+  const agenteVal = resolveAgenteRetencion(emisor);
+  const especialVal = resolveContribuyenteEspecial(emisor);
   const agenteRetencionTag = agenteVal
     ? `\n    <agenteRetencion>${escaparXml(agenteVal)}</agenteRetencion>`
     : '';
@@ -503,22 +508,22 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <factura id="comprobante" version="1.1.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisor.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${sanitizarTextoXml(emisorConfig.razonSocial, 300, 'EMISOR')}</razonSocial>
-    <nombreComercial>${sanitizarTextoXml(emisorConfig.nombreComercial || emisorConfig.razonSocial, 300, 'EMISOR')}</nombreComercial>
-    <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisor.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisor.nombreComercial || emisor.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisor.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>01</codDoc>
     <estab>${estabPadded}</estab>
     <ptoEmi>${ptoEmiPadded}</ptoEmi>
     <secuencial>${String(facturaData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
-    <dirMatriz>${sanitizarTextoXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz, 300, 'Ecuador')}</dirMatriz>${agenteRetencionTag}${contribuyenteRimpeTag}
+    <dirMatriz>${sanitizarTextoXml(emisor.direccionMatriz || emisor.dirMatriz, 300, 'Ecuador')}</dirMatriz>${agenteRetencionTag}${contribuyenteRimpeTag}
   </infoTributaria>
   <infoFactura>
     <fechaEmision>${fechaSRI(facturaData.date)}</fechaEmision>
-    <dirEstablecimiento>${sanitizarTextoXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz, 300, 'Ecuador')}</dirEstablecimiento>${contribuyenteEspecialTag}
-    <obligadoContabilidad>${resolveObligadoContabilidad(emisorConfig.obligadoContabilidad)}</obligadoContabilidad>
+    <dirEstablecimiento>${sanitizarTextoXml(emisor.dirEstablecimiento || emisor.direccionMatriz || emisor.dirMatriz, 300, 'Ecuador')}</dirEstablecimiento>${contribuyenteEspecialTag}
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisor.obligadoContabilidad)}</obligadoContabilidad>
     <tipoIdentificacionComprador>${buyerTipoId}</tipoIdentificacionComprador>
     <razonSocialComprador>${sanitizarTextoXml(terceroData.name || terceroData.razonSocial, 300, 'CONSUMIDOR FINAL')}</razonSocialComprador>
     <identificacionComprador>${escaparXml(buyerRucClean.slice(0, 20))}</identificacionComprador>
@@ -557,8 +562,8 @@ export function generarRetencionXML(emisorConfig, retencionData, terceroData) {
     tipoComprobante: '07',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: retencionData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: retencionData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: retencionData.secuencial || '000000001',
     codigoNumerico
   });
@@ -584,25 +589,29 @@ export function generarRetencionXML(emisorConfig, retencionData, terceroData) {
     </impuesto>`;
   });
 
+  const emisorRet = resolveEmitterForEmission(emisorConfig, {
+    estab: retencionData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: retencionData?.puntoEmision || emisorConfig?.puntoEmision
+  });
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <comprobanteRetencion id="comprobante" version="1.0.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisorRet.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
-    <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisorRet.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorRet.nombreComercial || emisorRet.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisorRet.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>07</codDoc>
-    <estab>${emisorConfig.establecimiento}</estab>
-    <ptoEmi>${emisorConfig.puntoEmision}</ptoEmi>
-    <secuencial>${String(retencionData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || 'Ecuador')}</dirMatriz>
+    <estab>${emisorRet.establecimiento}</estab>
+    <ptoEmi>${emisorRet.puntoEmision}</ptoEmi>
+    <secuencial>${String(retencionData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorRet.direccionMatriz, 300, 'Ecuador')}</dirMatriz>
   </infoTributaria>
   <infoCompRetencion>
     <fechaEmision>${retencionData.date.split('-').reverse().join('/')}</fechaEmision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || 'Ecuador')}</dirEstablecimiento>
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorRet.dirEstablecimiento || emisorRet.direccionMatriz, 300, 'Ecuador')}</dirEstablecimiento>
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorRet.obligadoContabilidad)}</obligadoContabilidad>
     <tipoIdentificacionSujetoRetenido>${obtenerTipoIdentificacionSRI({ ...terceroData, ruc: limpiarIdentificacion(terceroData.ruc) })}</tipoIdentificacionSujetoRetenido>
     <razonSocialSujetoRetenido>${escaparXml(terceroData.name || terceroData.razonSocial || '')}</razonSocialSujetoRetenido>
     <identificacionSujetoRetenido>${escaparXml(limpiarIdentificacion(terceroData.ruc))}</identificacionSujetoRetenido>
@@ -626,8 +635,8 @@ export function generarNotaCreditoXML(emisorConfig, ncData, terceroData, items =
     tipoComprobante: '04',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: ncData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: ncData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: ncData.secuencial || '000000001',
     codigoNumerico
   });
@@ -685,31 +694,35 @@ export function generarNotaCreditoXML(emisorConfig, ncData, terceroData, items =
         <valor>${g.valor.toFixed(2)}</valor>
       </totalImpuesto>`).join('');
 
-  const estabPadded = String(emisorConfig.establecimiento || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
-  const ptoEmiPadded = String(emisorConfig.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+  const emisorNc = resolveEmitterForEmission(emisorConfig, {
+    estab: ncData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: ncData?.puntoEmision || emisorConfig?.puntoEmision
+  });
+  const estabPadded = emisorNc.establecimiento;
+  const ptoEmiPadded = emisorNc.puntoEmision;
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <notaCredito id="comprobante" version="1.1.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisorNc.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
-    <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisorNc.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorNc.nombreComercial || emisorNc.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisorNc.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>04</codDoc>
     <estab>${estabPadded}</estab>
     <ptoEmi>${ptoEmiPadded}</ptoEmi>
-    <secuencial>${String(ncData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirMatriz>
+    <secuencial>${String(ncData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorNc.direccionMatriz, 300, 'Ecuador')}</dirMatriz>
   </infoTributaria>
   <infoNotaCredito>
     <fechaEmision>${fechaSRI(ncData.date)}</fechaEmision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirEstablecimiento>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorNc.dirEstablecimiento || emisorNc.direccionMatriz, 300, 'Ecuador')}</dirEstablecimiento>
     <tipoIdentificacionComprador>${obtenerTipoIdentificacionSRI({ ...terceroData, ruc: limpiarIdentificacion(terceroData.ruc) })}</tipoIdentificacionComprador>
-    <razonSocialComprador>${escaparXml(terceroData.name || terceroData.razonSocial || '')}</razonSocialComprador>
+    <razonSocialComprador>${sanitizarTextoXml(terceroData.name || terceroData.razonSocial, 300, 'CONSUMIDOR FINAL')}</razonSocialComprador>
     <identificacionComprador>${escaparXml(limpiarIdentificacion(terceroData.ruc))}</identificacionComprador>
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorNc.obligadoContabilidad)}</obligadoContabilidad>
     <codDocModificado>${ncData.codDocModificado || '01'}</codDocModificado>
     <numDocModificado>${ncData.numDocModificado || '001-001-000000000'}</numDocModificado>
     <fechaEmisionDocSustento>${fechaSRI(ncData.fechaEmisionDocSustento || ncData.date)}</fechaEmisionDocSustento>
@@ -738,8 +751,8 @@ export function generarLiquidacionXML(emisorConfig, liqData, terceroData, items 
     tipoComprobante: '03',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: liqData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: liqData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: liqData.secuencial || '000000001',
     codigoNumerico
   });
@@ -799,28 +812,32 @@ export function generarLiquidacionXML(emisorConfig, liqData, terceroData, items 
         <valor>${g.valor.toFixed(2)}</valor>
       </totalImpuesto>`).join('');
 
-  const estabPadded = String(emisorConfig.establecimiento || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
-  const ptoEmiPadded = String(emisorConfig.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+  const emisorLiq = resolveEmitterForEmission(emisorConfig, {
+    estab: liqData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: liqData?.puntoEmision || emisorConfig?.puntoEmision
+  });
+  const estabPadded = emisorLiq.establecimiento;
+  const ptoEmiPadded = emisorLiq.puntoEmision;
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <liquidacionCompra id="comprobante" version="1.1.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisorLiq.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
-    <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisorLiq.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorLiq.nombreComercial || emisorLiq.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisorLiq.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>03</codDoc>
     <estab>${estabPadded}</estab>
     <ptoEmi>${ptoEmiPadded}</ptoEmi>
-    <secuencial>${String(liqData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirMatriz>
+    <secuencial>${String(liqData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorLiq.direccionMatriz, 300, 'Ecuador')}</dirMatriz>
   </infoTributaria>
   <infoLiquidacionCompra>
     <fechaEmision>${fechaSRI(liqData.date)}</fechaEmision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirEstablecimiento>
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorLiq.dirEstablecimiento || emisorLiq.direccionMatriz, 300, 'Ecuador')}</dirEstablecimiento>
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorLiq.obligadoContabilidad)}</obligadoContabilidad>
     <tipoIdentificacionProveedor>${obtenerTipoIdentificacionSRI({ ...terceroData, ruc: limpiarIdentificacion(terceroData.ruc) })}</tipoIdentificacionProveedor>
     <razonSocialProveedor>${escaparXml(terceroData.name || terceroData.razonSocial || '')}</razonSocialProveedor>
     <identificacionProveedor>${escaparXml(limpiarIdentificacion(terceroData.ruc))}</identificacionProveedor>
@@ -855,8 +872,8 @@ export function generarNotaDebitoXML(emisorConfig, ndData, terceroData, items = 
     tipoComprobante: '05',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: ndData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: ndData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: ndData.secuencial || '000000001',
     codigoNumerico
   });
@@ -902,32 +919,36 @@ export function generarNotaDebitoXML(emisorConfig, ndData, terceroData, items = 
         <valor>${g.valor.toFixed(2)}</valor>
       </impuesto>`).join('');
 
-  const estabPadded = String(emisorConfig.establecimiento || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
-  const ptoEmiPadded = String(emisorConfig.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+  const emisorNd = resolveEmitterForEmission(emisorConfig, {
+    estab: ndData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: ndData?.puntoEmision || emisorConfig?.puntoEmision
+  });
+  const estabPadded = emisorNd.establecimiento;
+  const ptoEmiPadded = emisorNd.puntoEmision;
   const buyerRucClean = limpiarIdentificacion(terceroData.ruc) || '9999999999999';
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <notaDebito id="comprobante" version="1.0.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisorNd.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
-    <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisorNd.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorNd.nombreComercial || emisorNd.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisorNd.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>05</codDoc>
     <estab>${estabPadded}</estab>
     <ptoEmi>${ptoEmiPadded}</ptoEmi>
-    <secuencial>${String(ndData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirMatriz>
+    <secuencial>${String(ndData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorNd.direccionMatriz, 300, 'Ecuador')}</dirMatriz>
   </infoTributaria>
   <infoNotaDebito>
     <fechaEmision>${fechaSRI(ndData.date)}</fechaEmision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirEstablecimiento>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorNd.dirEstablecimiento || emisorNd.direccionMatriz, 300, 'Ecuador')}</dirEstablecimiento>
     <tipoIdentificacionComprador>${obtenerTipoIdentificacionSRI({ ...terceroData, ruc: buyerRucClean })}</tipoIdentificacionComprador>
-    <razonSocialComprador>${escaparXml(terceroData.name || terceroData.razonSocial || 'Cliente')}</razonSocialComprador>
+    <razonSocialComprador>${sanitizarTextoXml(terceroData.name || terceroData.razonSocial, 300, 'Cliente')}</razonSocialComprador>
     <identificacionComprador>${escaparXml(buyerRucClean)}</identificacionComprador>
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorNd.obligadoContabilidad)}</obligadoContabilidad>
     <codDocModificado>${ndData.codDocModificado || '01'}</codDocModificado>
     <numDocModificado>${ndData.numDocModificado || '001-001-000000000'}</numDocModificado>
     <fechaEmisionDocSustento>${fechaSRI(ndData.fechaEmisionDocSustento || ndData.date)}</fechaEmisionDocSustento>
@@ -963,8 +984,8 @@ export function generarGuiaRemisionXML(emisorConfig, guiaData, destinatarioData,
     tipoComprobante: '06',
     ruc: emisorConfig.ruc,
     ambiente: emisorConfig.ambiente,
-    establecimiento: emisorConfig.establecimiento,
-    puntoEmision: emisorConfig.puntoEmision,
+    establecimiento: guiaData.establecimiento || emisorConfig.establecimiento,
+    puntoEmision: guiaData.puntoEmision || emisorConfig.puntoEmision,
     secuencial: guiaData.secuencial || '000000001',
     codigoNumerico
   });
@@ -985,28 +1006,32 @@ export function generarGuiaRemisionXML(emisorConfig, guiaData, destinatarioData,
       </detalle>`;
   });
 
+  const emisorGuia = resolveEmitterForEmission(emisorConfig, {
+    estab: guiaData?.establecimiento || emisorConfig?.establecimiento,
+    ptoEmi: guiaData?.puntoEmision || emisorConfig?.puntoEmision
+  });
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <guiaRemision id="comprobante" version="1.1.0">
   <infoTributaria>
-    <ambiente>${emisorConfig.ambiente}</ambiente>
+    <ambiente>${emisorGuia.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
-    <ruc>${emisorConfig.ruc}</ruc>
+    <razonSocial>${sanitizarTextoXml(emisorGuia.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorGuia.nombreComercial || emisorGuia.razonSocial, 300, 'EMISOR')}</nombreComercial>
+    <ruc>${escaparXml(limpiarIdentificacion(emisorGuia.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>06</codDoc>
-    <estab>${emisorConfig.establecimiento}</estab>
-    <ptoEmi>${emisorConfig.puntoEmision}</ptoEmi>
-    <secuencial>${String(guiaData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || 'Ecuador')}</dirMatriz>
+    <estab>${emisorGuia.establecimiento}</estab>
+    <ptoEmi>${emisorGuia.puntoEmision}</ptoEmi>
+    <secuencial>${String(guiaData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorGuia.direccionMatriz, 300, 'Ecuador')}</dirMatriz>
   </infoTributaria>
   <infoGuiaRemision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || 'Ecuador')}</dirEstablecimiento>
-    <dirPartida>${escaparXml(guiaData.dirPartida || emisorConfig.direccionMatriz || 'Ecuador')}</dirPartida>
-    <razonSocialTransportista>${escaparXml(guiaData.razonSocialTransportista || emisorConfig.razonSocial)}</razonSocialTransportista>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorGuia.dirEstablecimiento || emisorGuia.direccionMatriz, 300, 'Ecuador')}</dirEstablecimiento>
+    <dirPartida>${sanitizarTextoXml(guiaData.dirPartida || emisorGuia.dirEstablecimiento || emisorGuia.direccionMatriz, 300, 'Ecuador')}</dirPartida>
+    <razonSocialTransportista>${sanitizarTextoXml(guiaData.razonSocialTransportista || emisorGuia.razonSocial, 300, 'TRANSPORTISTA')}</razonSocialTransportista>
     <tipoIdentificacionTransportista>${guiaData.tipoIdentificacionTransportista || '04'}</tipoIdentificacionTransportista>
-    <rucTransportista>${escaparXml(limpiarIdentificacion(guiaData.rucTransportista || emisorConfig.ruc))}</rucTransportista>
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <rucTransportista>${escaparXml(limpiarIdentificacion(guiaData.rucTransportista || emisorGuia.ruc))}</rucTransportista>
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorGuia.obligadoContabilidad)}</obligadoContabilidad>
     <fechaIniTransporte>${fechaDDMMYYYY(fechaIni)}</fechaIniTransporte>
     <fechaFinTransporte>${fechaDDMMYYYY(fechaFin)}</fechaFinTransporte>
     <placa>${escaparXml(guiaData.placa || 'AAA0001')}</placa>

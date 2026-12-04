@@ -7,6 +7,8 @@ import { X, Printer, FileText, FileCode, MessageCircle } from 'lucide-react';
 import { doc, getDoc } from '../../services/financeStore.js';
 import { db as defaultDb, getAppId } from '../../firebase';
 import { downloadFiscalXml } from '../../services/sriAuthorization';
+import { resolveContribuyenteRimpe, resolveObligadoContabilidad } from '../../services/sriService';
+import { resolveEmitterForEmission } from '../../modules/sri/domain/emissionPoints';
 import { encodeCode128Bars } from '../../modules/warehouse/domain/barcodeUtils.js';
 
 function numeroALetras(num) {
@@ -157,27 +159,37 @@ export default function RidePreviewModal({ tx, onClose, thirdParties, db, appId,
     email: 'consumidorfinal@sri.gob.ec'
   };
 
-  // Valores predeterminados del Emisor (combina snapshot con configuración general de la empresa para asegurar el logo)
+  // Valores predeterminados del Emisor (combina snapshot con configuración del establecimiento emisor)
   const emisorSnapshot = tx.emisorSnapshot || {};
   const configSnapshot = companyConfig || {};
+  const resolvedEmisor = resolveEmitterForEmission(
+    { ...configSnapshot, ...emisorSnapshot },
+    {
+      estab: emisorSnapshot.establecimiento || tx.establecimiento || configSnapshot.establecimiento || '001',
+      ptoEmi: emisorSnapshot.puntoEmision || tx.puntoEmision || configSnapshot.puntoEmision || '001',
+      nombreComercial: emisorSnapshot.nombreComercial,
+      dirEstablecimiento: emisorSnapshot.dirEstablecimiento
+    }
+  );
   const emisor = {
-    razonSocial: emisorSnapshot.razonSocial || configSnapshot.razonSocial || 'EMISOR DEMO S.A.',
-    nombreComercial: emisorSnapshot.nombreComercial || configSnapshot.nombreComercial || '',
-    ruc: emisorSnapshot.ruc || configSnapshot.ruc || '1790000000001',
-    establecimiento: emisorSnapshot.establecimiento || configSnapshot.establecimiento || '001',
-    puntoEmision: emisorSnapshot.puntoEmision || configSnapshot.puntoEmision || '001',
-    direccionMatriz: emisorSnapshot.direccionMatriz || emisorSnapshot.dirMatriz || configSnapshot.direccionMatriz || 'Av. Principal 123 y Secundaria, Quito, Ecuador',
+    razonSocial: resolvedEmisor.razonSocial || 'EMISOR DEMO S.A.',
+    nombreComercial: resolvedEmisor.nombreComercial || '',
+    ruc: resolvedEmisor.ruc || '1790000000001',
+    establecimiento: resolvedEmisor.establecimiento || '001',
+    puntoEmision: resolvedEmisor.puntoEmision || '001',
+    direccionMatriz: resolvedEmisor.direccionMatriz || 'Av. Principal 123 y Secundaria, Quito, Ecuador',
+    dirEstablecimiento: resolvedEmisor.dirEstablecimiento || resolvedEmisor.direccionMatriz || '',
     obligadoContabilidad: emisorSnapshot.obligadoContabilidad !== undefined ? emisorSnapshot.obligadoContabilidad : (configSnapshot.obligadoContabilidad || false),
-    contribuyenteRimpe: emisorSnapshot.contribuyenteRimpe || configSnapshot.contribuyenteRimpe || 'general',
+    contribuyenteRimpe: resolveContribuyenteRimpe(resolvedEmisor),
     ambiente: emisorSnapshot.ambiente || configSnapshot.ambiente || '1',
     resolucionMicro: emisorSnapshot.resolucionMicro || configSnapshot.resolucionMicro || '',
     contribuyenteEspecial: emisorSnapshot.contribuyenteEspecial !== undefined ? emisorSnapshot.contribuyenteEspecial : configSnapshot.contribuyenteEspecial,
     especialResolucion: emisorSnapshot.especialResolucion || configSnapshot.especialResolucion || '',
     agenteRetencion: emisorSnapshot.agenteRetencion !== undefined ? emisorSnapshot.agenteRetencion : configSnapshot.agenteRetencion,
     agenteResolucion: emisorSnapshot.agenteResolucion || configSnapshot.agenteResolucion || '',
-    telefono: emisorSnapshot.telefono || emisorSnapshot.telefonoContacto || configSnapshot.telefonoContacto || configSnapshot.telefono || '',
-    telefonoContacto: emisorSnapshot.telefonoContacto || configSnapshot.telefonoContacto || '',
-    sucursales: emisorSnapshot.sucursales || configSnapshot.sucursales || [],
+    telefono: resolvedEmisor.telefono || resolvedEmisor.telefonoContacto || '',
+    telefonoContacto: resolvedEmisor.telefonoContacto || '',
+    sucursales: resolvedEmisor.sucursales || [],
     logoUrl: tx.logoUrl || emisorSnapshot.logoUrl || emisorSnapshot.logo || configSnapshot.logoUrl || configSnapshot.logo || '',
   };
 
@@ -553,18 +565,18 @@ export default function RidePreviewModal({ tx, onClose, thirdParties, db, appId,
                       {emisor.contribuyenteEspecial && (
                         <p><span className="font-bold">Contribuyente Especial Resolución Nro.</span> {emisor.especialResolucion || '3257'}</p>
                       )}
-                      <p><span className="font-bold">Obligado a llevar contabilidad:</span> {emisor.obligadoContabilidad ? 'SÍ' : 'NO'}</p>
+                      <p><span className="font-bold">Obligado a llevar contabilidad:</span> {resolveObligadoContabilidad(emisor.obligadoContabilidad)}</p>
                       {emisor.agenteRetencion && (
-                        <p><span className="font-bold">Gran Contribuyente:</span> {emisor.agenteResolucion || 'NAC-GCR-OIOC21-00000928-E'}</p>
+                        <p><span className="font-bold">Agente de Retención Resolución Nro.</span> {emisor.agenteResolucion || emisor.agenteRetencion}</p>
                       )}
                       <p className="truncate"><span className="font-bold">Dirección Matriz:</span> {emisor.direccionMatriz}</p>
-                      {emisor.sucursales && emisor.sucursales.length > 0 && emisor.sucursales[0].direccion !== emisor.direccionMatriz && (
-                        <p className="truncate"><span className="font-bold">Dirección Sucursal:</span> {emisor.sucursales[0].direccion}</p>
+                      {emisor.dirEstablecimiento && emisor.dirEstablecimiento !== emisor.direccionMatriz && (
+                        <p className="truncate"><span className="font-bold">Dirección Sucursal ({emisor.establecimiento}):</span> {emisor.dirEstablecimiento}</p>
                       )}
                       <p><span className="font-bold">Teléfono:</span> {emisor.telefonoContacto || emisor.telefono || 'N/D'}</p>
                       <p className="uppercase"><span className="font-bold">Ciudad:</span> {emisorCiudad} - ECUADOR</p>
-                      {emisor.contribuyenteRimpe && emisor.contribuyenteRimpe !== 'general' && (
-                        <p className="mt-0.5"><span className="font-bold uppercase border border-black border-dashed px-1 py-0.2 text-xs">Régimen Rimpe: {emisor.contribuyenteRimpe.replace('_', ' ')}</span></p>
+                      {emisor.contribuyenteRimpe && (
+                        <p className="mt-0.5"><span className="font-bold uppercase border border-black border-dashed px-1 py-0.2 text-xs">{emisor.contribuyenteRimpe}</span></p>
                       )}
                     </div>
                   </div>

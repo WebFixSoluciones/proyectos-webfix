@@ -159,6 +159,8 @@ export default function GeneralSettings({
 
  const [isExtractingSRI, setIsExtractingSRI] = useState(false);
  const [newWarehouseName, setNewWarehouseName] = useState('');
+ const [showNewBranchForm, setShowNewBranchForm] = useState(false);
+ const [newBranch, setNewBranch] = useState({ codigo: '', nombre: '', direccion: '', telefono: '', ciudad: '' });
  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
  const [isTestingSmtp, setIsTestingSmtp] = useState(false);
  const [smtpTestResult, setSmtpTestResult] = useState(null);
@@ -993,11 +995,70 @@ export default function GeneralSettings({
  const handleToggleWarehouseForBranch = (branchCode, whName) => {
  const updated = companyProfile.sucursales.map(b => {
  if (b.codigo !== branchCode) return b;
- const exist = b.bodegas.includes(whName);
- const newWhs = exist ? b.bodegas.filter(w => w !== whName) : [...b.bodegas, whName];
+ const currentBodegas = Array.isArray(b.bodegas) ? b.bodegas : [];
+ const exist = currentBodegas.includes(whName);
+ const newWhs = exist ? currentBodegas.filter(w => w !== whName) : [...currentBodegas, whName];
  return { ...b, bodegas: newWhs };
  });
  setCompanyProfile(prev => ({ ...prev, sucursales: updated }));
+ };
+
+ const handleUpdateBranchField = (branchCode, field, value) => {
+   setCompanyProfile(prev => ({
+     ...prev,
+     sucursales: (prev.sucursales || []).map(b => {
+       if (b.codigo !== branchCode) return b;
+       if (field === 'nombre') {
+         return { ...b, nombre: value, nombreComercial: value };
+       }
+       return { ...b, [field]: value };
+     })
+   }));
+ };
+
+ const handleAddBranch = () => {
+   const rawCode = String(newBranch.codigo || '').replace(/\D/g, '').padStart(3, '0').slice(-3);
+   if (!rawCode || rawCode === '000') {
+     showToast('El código de establecimiento debe ser 3 dígitos distintos de 000 (ej. 002).', 'error');
+     return;
+   }
+   const currentList = Array.isArray(companyProfile.sucursales) ? companyProfile.sucursales : [];
+   if (currentList.some(b => String(b.codigo || '').padStart(3, '0') === rawCode)) {
+     showToast(`El establecimiento ${rawCode} ya está registrado.`, 'error');
+     return;
+   }
+   const nombre = (newBranch.nombre || '').trim() || `Establecimiento ${rawCode}`;
+   const direccion = (newBranch.direccion || '').trim() || companyProfile.direccionMatriz || 'Ecuador';
+   const created = {
+     codigo: rawCode,
+     nombre,
+     nombreComercial: nombre,
+     direccion,
+     telefono: (newBranch.telefono || '').trim(),
+     ciudad: (newBranch.ciudad || '').trim(),
+     activa: true,
+     esMatriz: rawCode === '001',
+     bodegas: companyProfile.bodegas?.length ? [companyProfile.bodegas[0]] : ['Bodega Central']
+   };
+   setCompanyProfile(prev => ({
+     ...prev,
+     sucursales: [...currentList, created].sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)))
+   }));
+   setNewBranch({ codigo: '', nombre: '', direccion: '', telefono: '', ciudad: '' });
+   setShowNewBranchForm(false);
+   showToast(`Establecimiento ${rawCode} agregado. Haz clic en "Guardar Perfil" para confirmar.`, 'success');
+ };
+
+ const handleRemoveBranch = (branchCode) => {
+   if (branchCode === '001') {
+     showToast('El establecimiento matriz 001 no se puede eliminar.', 'error');
+     return;
+   }
+   setCompanyProfile(prev => ({
+     ...prev,
+     sucursales: (prev.sucursales || []).filter(b => b.codigo !== branchCode)
+   }));
+   showToast(`Establecimiento ${branchCode} quitado. Guarda el perfil para confirmar.`, 'info');
  };
 
  // Save Gemini Key
@@ -1690,30 +1751,177 @@ export default function GeneralSettings({
 
       {/* CARD 6: ESTABLECIMIENTOS DEL SRI */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-none">
-        <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-          <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-            <Building size={14} />
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              <Building size={14} />
+            </div>
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Establecimientos del SRI</h4>
+              <p className="text-[11px] text-slate-500">Cada establecimiento usa su propio Nombre Comercial y Dirección en facturas y RIDE.</p>
+            </div>
           </div>
-          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Establecimientos del SRI</h4>
+          <button
+            type="button"
+            onClick={() => {
+              const existingCodes = (companyProfile.sucursales || []).map(b => Number(b.codigo) || 0);
+              const nextCode = String(Math.max(1, ...existingCodes) + 1).padStart(3, '0');
+              setNewBranch(prev => ({ ...prev, codigo: prev.codigo || nextCode }));
+              setShowNewBranchForm(v => !v);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1b1b1b] hover:bg-black text-white text-[11px] font-semibold cursor-pointer shrink-0"
+          >
+            <Plus size={12} />
+            <span>{showNewBranchForm ? 'Cancelar' : 'Nuevo Establecimiento'}</span>
+          </button>
         </div>
 
-        <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
+        {showNewBranchForm && (
+          <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-2.5">
+            <p className="text-[11px] font-bold text-emerald-900">Registrar Establecimiento SRI</p>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] font-semibold text-slate-600 mb-1">Código (3 díg.)</label>
+                <input
+                  type="text"
+                  maxLength={3}
+                  value={newBranch.codigo}
+                  onChange={(e) => setNewBranch(p => ({ ...p, codigo: e.target.value.replace(/\D/g, '').slice(0, 3) }))}
+                  placeholder="002"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                />
+              </div>
+              <div className="sm:col-span-9">
+                <label className="block text-[10px] font-semibold text-slate-600 mb-1">Nombre Comercial del Establecimiento *</label>
+                <input
+                  type="text"
+                  value={newBranch.nombre}
+                  onChange={(e) => setNewBranch(p => ({ ...p, nombre: e.target.value }))}
+                  placeholder="Ej. VANDIK COMERCIAL SUR"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div className="sm:col-span-12">
+                <label className="block text-[10px] font-semibold text-slate-600 mb-1">Dirección del Establecimiento *</label>
+                <input
+                  type="text"
+                  value={newBranch.direccion}
+                  onChange={(e) => setNewBranch(p => ({ ...p, direccion: e.target.value }))}
+                  placeholder="Dirección exacta registrada en el RUC del SRI"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div className="sm:col-span-6">
+                <label className="block text-[10px] font-semibold text-slate-600 mb-1">Teléfono (opcional)</label>
+                <input
+                  type="text"
+                  value={newBranch.telefono}
+                  onChange={(e) => setNewBranch(p => ({ ...p, telefono: e.target.value }))}
+                  placeholder="099..."
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div className="sm:col-span-6">
+                <label className="block text-[10px] font-semibold text-slate-600 mb-1">Ciudad (opcional)</label>
+                <input
+                  type="text"
+                  value={newBranch.ciudad}
+                  onChange={(e) => setNewBranch(p => ({ ...p, ciudad: e.target.value }))}
+                  placeholder="Quito, Guayaquil..."
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleAddBranch}
+                className="px-3 py-1.5 rounded-lg bg-[#0B996F] hover:bg-[#02835c] text-white text-xs font-semibold cursor-pointer"
+              >
+                Agregar Establecimiento
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
           {companyProfile.sucursales && companyProfile.sucursales.map(branch => (
-            <div key={branch.codigo} className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/70 space-y-2">
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <span>{branch.codigo} — {branch.nombre}</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{branch.direccion}</p>
+            <div key={branch.codigo} className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 space-y-2.5">
+              <div className="flex justify-between items-center gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-900">
+                    Estab. {String(branch.codigo || '001').padStart(3, '0')}
+                  </span>
+                  {String(branch.codigo || '').padStart(3, '0') === '001' && (
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Matriz</span>
+                  )}
                 </div>
-                <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                  branch.activa 
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                    : 'bg-rose-50 text-rose-700 border border-rose-200'
-                }`}>
-                  {branch.activa ? 'Activo' : 'Inactivo'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateBranchField(branch.codigo, 'activa', !branch.activa)}
+                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full cursor-pointer border ${
+                      branch.activa 
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }`}
+                    title="Clic para activar o desactivar establecimiento"
+                  >
+                    {branch.activa ? 'Activo' : 'Inactivo'}
+                  </button>
+                  {String(branch.codigo || '').padStart(3, '0') !== '001' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBranch(branch.codigo)}
+                      className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      title="Eliminar establecimiento"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Nombre Comercial (Factura / RIDE)</label>
+                  <input
+                    type="text"
+                    value={branch.nombreComercial || branch.nombre || ''}
+                    onChange={(e) => handleUpdateBranchField(branch.codigo, 'nombre', e.target.value)}
+                    placeholder="Nombre comercial del local"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Teléfono / Ciudad</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={branch.telefono || ''}
+                      onChange={(e) => handleUpdateBranchField(branch.codigo, 'telefono', e.target.value)}
+                      placeholder="Teléfono"
+                      className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                    />
+                    <input
+                      type="text"
+                      value={branch.ciudad || ''}
+                      onChange={(e) => handleUpdateBranchField(branch.codigo, 'ciudad', e.target.value)}
+                      placeholder="Ciudad"
+                      className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Dirección del Establecimiento (XML SRI)</label>
+                  <input
+                    type="text"
+                    value={branch.direccion || ''}
+                    onChange={(e) => handleUpdateBranchField(branch.codigo, 'direccion', e.target.value)}
+                    placeholder="Dirección completa de esta sucursal"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                  />
+                </div>
               </div>
 
               {/* Checkboxes de bodegas asociadas */}
@@ -1721,7 +1929,7 @@ export default function GeneralSettings({
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Bodegas Asignadas:</p>
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   {companyProfile.customBodegas || companyProfile.bodegas ? (companyProfile.bodegas.map(whName => {
-                    const isAssoc = branch.bodegas && branch.bodegas.includes(whName);
+                    const isAssoc = Array.isArray(branch.bodegas) && branch.bodegas.includes(whName);
                     return (
                       <label key={whName} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                         <input 
@@ -1739,7 +1947,7 @@ export default function GeneralSettings({
             </div>
           ))}
           {(!companyProfile.sucursales || companyProfile.sucursales.length === 0) && (
-            <p className="text-xs text-slate-400 italic">No hay establecimientos cargados. Ingrese el RUC y pulse Consultar SRI.</p>
+            <p className="text-xs text-slate-400 italic">No hay establecimientos cargados. Ingrese el RUC y pulse Consultar SRI o agregue uno manualmente.</p>
           )}
         </div>
       </div>

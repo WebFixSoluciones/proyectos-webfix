@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Printer, FileText, AlertCircle, RefreshCw } from 'lucide-react';
 import { getAppId } from '../firebase';
 import { resolveContribuyenteRimpe, resolveObligadoContabilidad } from '../services/sriService';
+import { resolveEmitterForEmission } from '../modules/sri/domain/emissionPoints';
 
 function numeroALetras(num) {
   const unidades = ['SIN', 'UN', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE'];
@@ -149,25 +150,35 @@ export default function PublicRideView() {
 
   const emisorSnapshot = tx.emisorSnapshot || {};
   const configSnapshot = companyConfig || {};
+  const resolvedEmisor = resolveEmitterForEmission(
+    { ...configSnapshot, ...emisorSnapshot },
+    {
+      estab: emisorSnapshot.establecimiento || tx.establecimiento || configSnapshot.establecimiento || '001',
+      ptoEmi: emisorSnapshot.puntoEmision || tx.puntoEmision || configSnapshot.puntoEmision || '001',
+      nombreComercial: emisorSnapshot.nombreComercial,
+      dirEstablecimiento: emisorSnapshot.dirEstablecimiento
+    }
+  );
 
   const emisor = {
-    razonSocial: emisorSnapshot.razonSocial || configSnapshot.razonSocial || 'EMISOR DEMO S.A.',
-    nombreComercial: emisorSnapshot.nombreComercial || configSnapshot.nombreComercial || '',
-    ruc: emisorSnapshot.ruc || configSnapshot.ruc || '1790000000001',
-    establecimiento: emisorSnapshot.establecimiento || configSnapshot.establecimiento || '001',
-    puntoEmision: emisorSnapshot.puntoEmision || configSnapshot.puntoEmision || '001',
-    direccionMatriz: emisorSnapshot.direccionMatriz || emisorSnapshot.dirMatriz || configSnapshot.direccionMatriz || 'Av. Principal 123, Quito, Ecuador',
+    razonSocial: resolvedEmisor.razonSocial || 'EMISOR DEMO S.A.',
+    nombreComercial: resolvedEmisor.nombreComercial || '',
+    ruc: resolvedEmisor.ruc || '1790000000001',
+    establecimiento: resolvedEmisor.establecimiento || '001',
+    puntoEmision: resolvedEmisor.puntoEmision || '001',
+    direccionMatriz: resolvedEmisor.direccionMatriz || 'Av. Principal 123, Quito, Ecuador',
+    dirEstablecimiento: resolvedEmisor.dirEstablecimiento || resolvedEmisor.direccionMatriz || '',
     obligadoContabilidad: emisorSnapshot.obligadoContabilidad !== undefined ? emisorSnapshot.obligadoContabilidad : (configSnapshot.obligadoContabilidad || false),
-    contribuyenteRimpe: emisorSnapshot.contribuyenteRimpe || configSnapshot.contribuyenteRimpe || 'general',
+    contribuyenteRimpe: resolveContribuyenteRimpe(resolvedEmisor),
     ambiente: emisorSnapshot.ambiente || configSnapshot.ambiente || '1',
     resolucionMicro: emisorSnapshot.resolucionMicro || configSnapshot.resolucionMicro || '',
     contribuyenteEspecial: emisorSnapshot.contribuyenteEspecial !== undefined ? emisorSnapshot.contribuyenteEspecial : configSnapshot.contribuyenteEspecial,
     especialResolucion: emisorSnapshot.especialResolucion || configSnapshot.especialResolucion || '',
     agenteRetencion: emisorSnapshot.agenteRetencion !== undefined ? emisorSnapshot.agenteRetencion : configSnapshot.agenteRetencion,
     agenteResolucion: emisorSnapshot.agenteResolucion || configSnapshot.agenteResolucion || '',
-    telefono: emisorSnapshot.telefono || emisorSnapshot.telefonoContacto || configSnapshot.telefonoContacto || configSnapshot.telefono || '',
-    telefonoContacto: emisorSnapshot.telefonoContacto || configSnapshot.telefonoContacto || '',
-    sucursales: emisorSnapshot.sucursales || configSnapshot.sucursales || [],
+    telefono: resolvedEmisor.telefono || resolvedEmisor.telefonoContacto || '',
+    telefonoContacto: resolvedEmisor.telefonoContacto || '',
+    sucursales: resolvedEmisor.sucursales || [],
     logoUrl: tx.logoUrl || emisorSnapshot.logoUrl || emisorSnapshot.logo || configSnapshot.logoUrl || configSnapshot.logo || '',
   };
 
@@ -484,8 +495,8 @@ export default function PublicRideView() {
                     <p><span className="font-bold">Agente de Retención Resolución Nro.</span> {emisor.agenteResolucion || emisor.agenteRetencion}</p>
                   )}
                   <p className="truncate"><span className="font-bold">Dirección Matriz:</span> {emisor.direccionMatriz}</p>
-                  {emisor.sucursales && emisor.sucursales.length > 0 && emisor.sucursales[0].direccion !== emisor.direccionMatriz && (
-                    <p className="truncate"><span className="font-bold">Dirección Sucursal:</span> {emisor.sucursales[0].direccion}</p>
+                  {emisor.dirEstablecimiento && emisor.dirEstablecimiento !== emisor.direccionMatriz && (
+                    <p className="truncate"><span className="font-bold">Dirección Sucursal ({emisor.establecimiento}):</span> {emisor.dirEstablecimiento}</p>
                   )}
                   <p><span className="font-bold">Teléfono:</span> {emisor.telefonoContacto || emisor.telefono || 'N/D'}</p>
                   <p className="uppercase"><span className="font-bold">Ciudad:</span> {emisorCiudad} - ECUADOR</p>

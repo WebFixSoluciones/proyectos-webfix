@@ -39,6 +39,11 @@ import { ensureDispatchForSale } from '../../modules/warehouse/infrastructure/Di
 import { hasPhysicalSaleItems } from '../../modules/warehouse/domain/dispatchModel';
 import { useAuth } from '../../contexts/AuthContext';
 import { getUserAssignedEmissionPoint, verifySupervisorPin } from '../../modules/rbac/application/rbacService';
+import {
+  normalizeEmissionPoints,
+  normalizeEstablishments,
+  resolveEmitterForEmission
+} from '../../modules/sri/domain/emissionPoints';
 
 const SRI_RENTA_CODES = [
   { code: '312', label: '312 - Transferencia de tecnología / asistencia técnica (10%)', rate: 10 },
@@ -437,11 +442,16 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
 
               // Solo nota de venta (documento interno) maneja un secuencial orientativo local; los comprobantes SRI se asignan al emitir
               const nextSec = activeDocType === 'nota_venta' ? String(configData.secuencialNotaVenta || 1) : '';
+              const assignedEp = getUserAssignedEmissionPoint(authUserProfile);
+              const initEstab = prev.establecimiento || assignedEp?.estab || configData.establecimiento || '001';
+              const initPto = prev.puntoEmision || assignedEp?.ptoEmi || configData.puntoEmision || '001';
 
               return {
                 ...prev,
                 documentType: activeDocType,
-                secuencial: nextSec
+                secuencial: nextSec,
+                establecimiento: String(initEstab).replace(/\D/g, '').padStart(3, '0').slice(-3),
+                puntoEmision: String(initPto).replace(/\D/g, '').padStart(3, '0').slice(-3)
               };
             });
           }
@@ -1097,11 +1107,24 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             return;
           }
           const config = configSnap.data();
+          const assignedEp = getUserAssignedEmissionPoint(authUserProfile);
+          const resolvedNv = resolveEmitterForEmission(config, {
+            estab: assignedEp?.estab || formData.establecimiento || config.establecimiento || '001',
+            ptoEmi: assignedEp?.ptoEmi || formData.puntoEmision || config.puntoEmision || '001'
+          });
           const sec = Number(config.secuencialNotaVenta || 1);
-          const number = `${config.establecimiento || '001'}-${config.puntoEmision || '001'}-${String(sec).padStart(9, '0')}`;
+          const number = `${resolvedNv.establecimiento}-${resolvedNv.puntoEmision}-${String(sec).padStart(9, '0')}`;
           const publicRideToken = crypto.randomUUID();
-          updatedFormData = { ...updatedFormData, secuencial: String(sec), documentNumber: number, sriStatus: 'autorizado', publicRideToken };
-          transaction.set(receiptRef, { id: docId, documentNumber: number, secuencial: String(sec), sriStatus: 'pendiente', publicRideToken }, { merge: true });
+          updatedFormData = {
+            ...updatedFormData,
+            establecimiento: resolvedNv.establecimiento,
+            puntoEmision: resolvedNv.puntoEmision,
+            secuencial: String(sec),
+            documentNumber: number,
+            sriStatus: 'autorizado',
+            publicRideToken
+          };
+          transaction.set(receiptRef, { id: docId, documentNumber: number, secuencial: String(sec), establecimiento: resolvedNv.establecimiento, puntoEmision: resolvedNv.puntoEmision, sriStatus: 'pendiente', publicRideToken }, { merge: true });
           transaction.update(configRef, { secuencialNotaVenta: sec + 1 });
         });
       }
@@ -1136,27 +1159,35 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
         primaryMethod = 'combinado';
       }
 
-      const emisorSnapshotData = updatedFormData.emisorSnapshot || (sriConfig?.ruc ? {
-        ruc: sriConfig.ruc,
-        razonSocial: sriConfig.razonSocial || '',
-        nombreComercial: sriConfig.nombreComercial || '',
-        direccionMatriz: sriConfig.direccionMatriz || sriConfig.direccion || '',
-        dirMatriz: sriConfig.direccionMatriz || sriConfig.direccion || '',
-        direccion: sriConfig.direccion || sriConfig.direccionMatriz || '',
-        establecimiento: sriConfig.establecimiento || '001',
-        puntoEmision: sriConfig.puntoEmision || '001',
-        obligadoContabilidad: sriConfig.obligadoContabilidad || false,
-        contribuyenteEspecial: sriConfig.contribuyenteEspecial || false,
-        especialResolucion: sriConfig.especialResolucion || '',
-        agenteRetencion: sriConfig.agenteRetencion || false,
-        agenteResolucion: sriConfig.agenteResolucion || '',
-        contribuyenteRimpe: sriConfig.contribuyenteRimpe || 'general',
-        telefonoContacto: sriConfig.telefonoContacto || sriConfig.telefono || '',
-        telefono: sriConfig.telefono || '',
-        ciudad: sriConfig.ciudad || 'QUITO',
-        sucursales: sriConfig.sucursales || [],
-        logoUrl: sriConfig.logoUrl || sriConfig.logo || '',
-        ambiente: String(sriConfig.ambiente || '1'),
+      const resolvedSnapshotEmitter = sriConfig?.ruc
+        ? resolveEmitterForEmission(sriConfig, {
+            estab: updatedFormData.establecimiento || sriConfig.establecimiento || '001',
+            ptoEmi: updatedFormData.puntoEmision || sriConfig.puntoEmision || '001'
+          })
+        : null;
+      const emisorSnapshotData = updatedFormData.emisorSnapshot || (resolvedSnapshotEmitter ? {
+        ruc: resolvedSnapshotEmitter.ruc,
+        razonSocial: resolvedSnapshotEmitter.razonSocial || '',
+        nombreComercial: resolvedSnapshotEmitter.nombreComercial || '',
+        direccionMatriz: resolvedSnapshotEmitter.direccionMatriz || resolvedSnapshotEmitter.direccion || '',
+        dirMatriz: resolvedSnapshotEmitter.direccionMatriz || resolvedSnapshotEmitter.direccion || '',
+        dirEstablecimiento: resolvedSnapshotEmitter.dirEstablecimiento || resolvedSnapshotEmitter.direccionMatriz || '',
+        direccion: resolvedSnapshotEmitter.dirEstablecimiento || resolvedSnapshotEmitter.direccionMatriz || '',
+        establecimiento: resolvedSnapshotEmitter.establecimiento || '001',
+        puntoEmision: resolvedSnapshotEmitter.puntoEmision || '001',
+        establishmentName: resolvedSnapshotEmitter.establishmentName || resolvedSnapshotEmitter.nombreComercial || '',
+        obligadoContabilidad: resolvedSnapshotEmitter.obligadoContabilidad || false,
+        contribuyenteEspecial: resolvedSnapshotEmitter.contribuyenteEspecial || false,
+        especialResolucion: resolvedSnapshotEmitter.especialResolucion || '',
+        agenteRetencion: resolvedSnapshotEmitter.agenteRetencion || false,
+        agenteResolucion: resolvedSnapshotEmitter.agenteResolucion || '',
+        contribuyenteRimpe: resolveContribuyenteRimpe(resolvedSnapshotEmitter),
+        telefonoContacto: resolvedSnapshotEmitter.telefonoContacto || resolvedSnapshotEmitter.telefono || '',
+        telefono: resolvedSnapshotEmitter.telefono || '',
+        ciudad: resolvedSnapshotEmitter.ciudad || 'QUITO',
+        sucursales: resolvedSnapshotEmitter.sucursales || [],
+        logoUrl: resolvedSnapshotEmitter.logoUrl || resolvedSnapshotEmitter.logo || '',
+        ambiente: String(resolvedSnapshotEmitter.ambiente || '1'),
       } : undefined);
 
       let finalTxData = {
@@ -1526,28 +1557,55 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
           const generators = { factura: generarFacturaXML, retencion: generarRetencionXML, nota_credito: generarNotaCreditoXML, nota_debito: generarNotaDebitoXML, liquidacion: generarLiquidacionXML, guia_remision: generarGuiaRemisionXML };
           const generate = generators[snapshot.documentType || 'factura'];
           if (generate) {
-            const effectiveEmitter = {
-              ...currentConfig,
-              ambiente: snapshot.emisorSnapshot?.ambiente || snapshot.sriAmbiente || currentConfig.ambiente,
-              establecimiento: snapshot.emisorSnapshot?.establecimiento || currentConfig.establecimiento,
-              puntoEmision: snapshot.emisorSnapshot?.puntoEmision || currentConfig.puntoEmision
-            };
+            const effectiveEmitter = resolveEmitterForEmission(
+              {
+                ...currentConfig,
+                ambiente: snapshot.emisorSnapshot?.ambiente || snapshot.sriAmbiente || currentConfig.ambiente
+              },
+              {
+                estab: formData.establecimiento || snapshot.emisorSnapshot?.establecimiento || currentConfig.establecimiento,
+                ptoEmi: formData.puntoEmision || snapshot.emisorSnapshot?.puntoEmision || currentConfig.puntoEmision
+              }
+            );
             const newCodigoNumerico = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
             const itemsForInvoice = (formData.items && formData.items.length > 0) ? formData.items : (snapshot.items || []);
             const invoiceForGen = {
               ...snapshot,
               ...formData,
+              establecimiento: effectiveEmitter.establecimiento,
+              puntoEmision: effectiveEmitter.puntoEmision,
               codigoNumerico: newCodigoNumerico,
               claveAcceso: null
             };
 
             const { xml, claveAcceso } = generate(effectiveEmitter, invoiceForGen, receiver, itemsForInvoice);
             const signedXml = firmarComprobanteXML(xml, currentConfig.certificadoBase64, currentConfig.certificadoClave);
+            const repairedEmisorSnapshot = {
+              ...(snapshot.emisorSnapshot || {}),
+              ruc: effectiveEmitter.ruc,
+              razonSocial: effectiveEmitter.razonSocial || '',
+              nombreComercial: effectiveEmitter.nombreComercial || '',
+              direccionMatriz: effectiveEmitter.direccionMatriz || '',
+              dirMatriz: effectiveEmitter.direccionMatriz || '',
+              dirEstablecimiento: effectiveEmitter.dirEstablecimiento || effectiveEmitter.direccionMatriz || '',
+              establecimiento: effectiveEmitter.establecimiento,
+              puntoEmision: effectiveEmitter.puntoEmision,
+              establishmentName: effectiveEmitter.establishmentName || effectiveEmitter.nombreComercial || '',
+              contribuyenteRimpe: resolveContribuyenteRimpe(effectiveEmitter),
+              telefonoContacto: effectiveEmitter.telefonoContacto || effectiveEmitter.telefono || '',
+              ciudad: effectiveEmitter.ciudad || snapshot.emisorSnapshot?.ciudad || 'QUITO',
+              ambiente: String(effectiveEmitter.ambiente || '1'),
+            };
+            const repairedDocNum = `${effectiveEmitter.establecimiento}-${effectiveEmitter.puntoEmision}-${String(invoiceForGen.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}`;
 
             await setDoc(txDocRef, {
               xml: signedXml,
               claveAcceso,
               codigoNumerico: newCodigoNumerico,
+              establecimiento: effectiveEmitter.establecimiento,
+              puntoEmision: effectiveEmitter.puntoEmision,
+              documentNumber: repairedDocNum,
+              emisorSnapshot: repairedEmisorSnapshot,
               sriStatus: 'pendiente_sri',
               sriLastError: '',
               thirdParty: receiver,
@@ -1559,6 +1617,10 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
               xml: signedXml,
               claveAcceso,
               codigoNumerico: newCodigoNumerico,
+              establecimiento: effectiveEmitter.establecimiento,
+              puntoEmision: effectiveEmitter.puntoEmision,
+              documentNumber: repairedDocNum,
+              emisorSnapshot: repairedEmisorSnapshot,
               sriStatus: 'pendiente_sri',
               sriLastError: '',
               thirdParty: receiver,
@@ -1702,13 +1764,17 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
         ? settlePayments(formData.total, payments)
         : { paymentMethod: 'efectivo', paymentsBreakdown: {}, paidAmount: 0, changeDue: 0, paymentStatus: 'pagado' };
       const assignedEP = getUserAssignedEmissionPoint(authUserProfile);
+      const selectedEP = assignedEP || {
+        estab: formData.establecimiento || sriConfig?.establecimiento || '001',
+        ptoEmi: formData.puntoEmision || sriConfig?.puntoEmision || '001'
+      };
       const reservation = await reserveSriEmission({
         db, appId, docId, secKey: sequences[formData.documentType], api: fiscalApi,
-        emissionPointOverride: assignedEP,
+        emissionPointOverride: selectedEP,
         build: (config, secuencial) => {
           if (!/^\d{13}$/.test(String(config.ruc)) || !['1', '2'].includes(String(config.ambiente))) throw new Error('Configure RUC y ambiente del emisor.');
           if (!config.certificadoCargado || !config.certificadoBase64 || !config.certificadoClave) throw new Error('Se requiere certificado y contraseña válidos tanto en pruebas como en producción.');
-          const invoice = { ...formData, ...paymentSnapshot, isPreventa: false, id: docId, thirdParty: receiver, items: invoiceItems(), generalDiscount: selectedGeneralDiscount, date, time, codigoNumerico, secuencial };
+          const invoice = { ...formData, ...paymentSnapshot, isPreventa: false, id: docId, establecimiento: config.establecimiento, puntoEmision: config.puntoEmision, thirdParty: receiver, items: invoiceItems(), generalDiscount: selectedGeneralDiscount, date, time, codigoNumerico, secuencial };
           const { xml, claveAcceso } = generate(config, invoice, receiver, invoice.items);
           const signedXml = firmarComprobanteXML(xml, config.certificadoBase64, config.certificadoClave);
           const emitter = {
@@ -1717,9 +1783,11 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             nombreComercial: config.nombreComercial || '',
             direccionMatriz: config.direccionMatriz || config.direccion || '',
             dirMatriz: config.direccionMatriz || config.direccion || '',
-            direccion: config.direccion || config.direccionMatriz || '',
+            dirEstablecimiento: config.dirEstablecimiento || config.direccionMatriz || config.direccion || '',
+            direccion: config.dirEstablecimiento || config.direccion || config.direccionMatriz || '',
             establecimiento: config.establecimiento || '001',
             puntoEmision: config.puntoEmision || '001',
+            establishmentName: config.establishmentName || config.nombreComercial || '',
             obligadoContabilidad: config.obligadoContabilidad || false,
             contribuyenteEspecial: config.contribuyenteEspecial || false,
             especialResolucion: config.especialResolucion || '',
@@ -1733,7 +1801,7 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             logoUrl: config.logoUrl || config.logo || '',
             ambiente: String(config.ambiente || '1'),
             ...Object.fromEntries(
-              ['ruc', 'razonSocial', 'nombreComercial', 'direccion', 'direccionMatriz', 'dirMatriz', 'establecimiento', 'puntoEmision', 'obligadoContabilidad', 'contribuyenteEspecial', 'ambiente', 'logoUrl', 'logo', 'telefonoContacto', 'telefono', 'ciudad', 'especialResolucion', 'agenteRetencion', 'agenteResolucion', 'sucursales']
+              ['ruc', 'razonSocial', 'nombreComercial', 'direccion', 'direccionMatriz', 'dirMatriz', 'dirEstablecimiento', 'establecimiento', 'puntoEmision', 'establishmentName', 'obligadoContabilidad', 'contribuyenteEspecial', 'ambiente', 'logoUrl', 'logo', 'telefonoContacto', 'telefono', 'ciudad', 'especialResolucion', 'agenteRetencion', 'agenteResolucion', 'sucursales']
                 .filter(key => config[key] !== undefined)
                 .map(key => [key, config[key]])
             )
@@ -2425,30 +2493,75 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
                     </div>
                   )}
 
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Establecimiento</label>
-                    <UiSelect
-                      disabled={!isEditable} 
-                      value={formData.establecimiento || sriConfig?.establecimiento || '001'} 
-                      onChange={e => setFormData({...formData, establecimiento: e.target.value})} 
-                      className="w-full rounded-xl text-xs h-9 border-slate-200"
-                    >
-                      <option value={sriConfig?.establecimiento || '001'}>{sriConfig?.establecimiento || '001'} - Sucursal Matriz</option>
-                    </UiSelect>
-                  </div>
+                  {(() => {
+                    const assignedEp = getUserAssignedEmissionPoint(authUserProfile);
+                    const allPoints = normalizeEmissionPoints(sriConfig || {}).filter(ep => ep.active !== false);
+                    const establishmentsList = normalizeEstablishments(sriConfig || {});
+                    const activeEstab = String(assignedEp?.estab || formData.establecimiento || sriConfig?.establecimiento || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+                    const activePto = String(assignedEp?.ptoEmi || formData.puntoEmision || sriConfig?.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
+                    const currentSeriesVal = `${activeEstab}-${activePto}`;
+                    const hasCurrent = allPoints.some(ep => `${ep.estab}-${ep.ptoEmi}` === currentSeriesVal);
+                    const currentBranch = establishmentsList.find(b => b.codigo === activeEstab);
+                    const branchWarehouses = Array.isArray(currentBranch?.bodegas) && currentBranch.bodegas.length > 0
+                      ? currentBranch.bodegas
+                      : (Array.isArray(sriConfig?.bodegas) && sriConfig.bodegas.length > 0 ? sriConfig.bodegas : ['Bodega Central', 'Bodega de Exhibición']);
+                    const warehouseOptions = Array.from(new Set([
+                      ...branchWarehouses,
+                      ...(Array.isArray(sriConfig?.bodegas) ? sriConfig.bodegas : []),
+                      formData.bodega || 'Bodega Central'
+                    ].filter(Boolean)));
 
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1.5">Bodega</label>
-                    <UiSelect
-                      disabled={!isEditable} 
-                      value={formData.bodega || 'Bodega Central'} 
-                      onChange={e => setFormData({...formData, bodega: e.target.value})} 
-                      className="w-full rounded-xl text-xs h-9 border-slate-200"
-                    >
-                      <option value="Bodega Central">Bodega Central</option>
-                      <option value="Bodega de Exhibición">Bodega de Exhibición</option>
-                    </UiSelect>
-                  </div>
+                    return (
+                      <>
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 block mb-1.5">Establecimiento / Emisión</label>
+                          <UiSelect
+                            disabled={!isEditable || Boolean(assignedEp)}
+                            value={currentSeriesVal}
+                            onChange={e => {
+                              const [est, pto] = String(e.target.value || '001-001').split('-');
+                              const chosenBranch = establishmentsList.find(b => b.codigo === est);
+                              const defaultWh = Array.isArray(chosenBranch?.bodegas) && chosenBranch.bodegas.length > 0
+                                ? chosenBranch.bodegas[0]
+                                : formData.bodega;
+                              setFormData(prev => ({
+                                ...prev,
+                                establecimiento: est || '001',
+                                puntoEmision: pto || '001',
+                                bodega: defaultWh || prev.bodega || 'Bodega Central'
+                              }));
+                            }}
+                            className="w-full rounded-xl text-xs h-9 border-slate-200"
+                          >
+                            {!hasCurrent && (
+                              <option value={currentSeriesVal}>
+                                {currentSeriesVal} • {currentBranch?.nombreComercial || sriConfig?.nombreComercial || 'Establecimiento'}
+                              </option>
+                            )}
+                            {allPoints.map(ep => (
+                              <option key={ep.id} value={`${ep.estab}-${ep.ptoEmi}`}>
+                                {ep.estab}-{ep.ptoEmi} • {ep.nombreComercial || ep.branchName} ({ep.label})
+                              </option>
+                            ))}
+                          </UiSelect>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 block mb-1.5">Bodega</label>
+                          <UiSelect
+                            disabled={!isEditable}
+                            value={formData.bodega || warehouseOptions[0] || 'Bodega Central'}
+                            onChange={e => setFormData({ ...formData, bodega: e.target.value })}
+                            className="w-full rounded-xl text-xs h-9 border-slate-200"
+                          >
+                            {warehouseOptions.map(wh => (
+                              <option key={wh} value={wh}>{wh}</option>
+                            ))}
+                          </UiSelect>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Extra fields for Nota Credito and Guia Remision inside the same card */}
@@ -3542,8 +3655,8 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
                           buyer={thirdParties.find(tp => tp.id === formData.thirdPartyId) || formData.thirdParty || {}}
                           items={formData.items || []}
                           retenciones={formData.retenciones || []}
-                          establecimiento={getUserAssignedEmissionPoint(authUserProfile)?.estab || sriConfig?.establecimiento}
-                          puntoEmision={getUserAssignedEmissionPoint(authUserProfile)?.ptoEmi || sriConfig?.puntoEmision}
+                          establecimiento={getUserAssignedEmissionPoint(authUserProfile)?.estab || formData.establecimiento || sriConfig?.establecimiento}
+                          puntoEmision={getUserAssignedEmissionPoint(authUserProfile)?.ptoEmi || formData.puntoEmision || sriConfig?.puntoEmision}
                           assignedEmissionPoint={getUserAssignedEmissionPoint(authUserProfile)}
                         />
                       )}

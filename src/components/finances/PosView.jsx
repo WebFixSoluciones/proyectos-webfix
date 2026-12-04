@@ -21,7 +21,8 @@ import SaleValidationDialog from './SaleValidationDialog';
 import { PosOpeningScreen, PosCashMovementsModal, PosCashCloseModal } from './PosCashModals';
 import { getPosSaleIssues } from '../../services/saleValidation';
 import { sriDocumentLinks } from '../../services/sriAuthorization';
-import { verifySupervisorPin } from '../../modules/rbac/application/rbacService';
+import { verifySupervisorPin, getUserAssignedEmissionPoint } from '../../modules/rbac/application/rbacService';
+import { normalizeEmissionPoints } from '../../modules/sri/domain/emissionPoints';
 import { useAuth } from '../../contexts/AuthContext';
 import BarcodeScannerModal from '../../modules/warehouse/ui/BarcodeScannerModal';
 import { resolveWarehouseId } from '../../modules/warehouse/domain/warehouseModel';
@@ -866,6 +867,19 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
         if (snap.exists()) {
           const config = snap.data();
           setSriConfig(config);
+          const assignedEp = getUserAssignedEmissionPoint(posUserProfile);
+          const points = normalizeEmissionPoints(config).filter((ep) => ep.active !== false);
+          const defaultEp = assignedEp
+            ? (points.find((ep) => ep.estab === assignedEp.estab && ep.ptoEmi === assignedEp.ptoEmi) || { estab: assignedEp.estab, ptoEmi: assignedEp.ptoEmi, nombreComercial: config.nombreComercial || '' })
+            : (points.find((ep) => ep.isDefault) || points[0]);
+          if (defaultEp) {
+            setOpeningForm((prev) => ({
+              ...prev,
+              estab: prev.estab || defaultEp.estab,
+              ptoEmi: prev.ptoEmi || defaultEp.ptoEmi,
+              emissionLabel: prev.emissionLabel || `${defaultEp.estab}-${defaultEp.ptoEmi} • ${defaultEp.nombreComercial || defaultEp.branchName || ''}`.trim()
+            }));
+          }
           if (config.rucActivo === false) {
             setPosDocType('nota_venta');
           }
@@ -1003,11 +1017,17 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
     setIsOpeningSession(true);
     try {
       const sessionId = `session_${Date.now()}`;
+      const assignedEp = getUserAssignedEmissionPoint(posUserProfile);
+      const activeEstab = assignedEp?.estab || openingForm.estab || sriConfig?.establecimiento || '001';
+      const activePto = assignedEp?.ptoEmi || openingForm.ptoEmi || sriConfig?.puntoEmision || '001';
       const newSession = {
         id: sessionId,
         responsible: openingForm.responsible.trim(),
         initialAmount: Math.round(parsedInitial * 100) / 100,
         branch: (openingForm.branch || 'Matriz Principal').trim(),
+        estab: String(activeEstab).replace(/\D/g, '').padStart(3, '0').slice(-3),
+        ptoEmi: String(activePto).replace(/\D/g, '').padStart(3, '0').slice(-3),
+        emissionLabel: openingForm.emissionLabel || `${activeEstab}-${activePto}`,
         shift: openingForm.shift || 'Mañana',
         notes: (openingForm.notes || '').trim(),
         status: 'abierta',
@@ -1326,6 +1346,8 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
         isPreventa: !!isPreventaOnly,
         bodega: activeSession?.branch || 'Bodega Central',
         branchId: resolveWarehouseId(activeSession?.branch || 'Bodega Central'),
+        establecimiento: activeSession?.estab || sriConfig?.establecimiento || '001',
+        puntoEmision: activeSession?.ptoEmi || sriConfig?.puntoEmision || '001',
         cashSessionId: isPreventaOnly ? '' : (activeSession?.id || ''),
         financialSyncStatus: 'pending',
         createdAt: new Date().toISOString()
@@ -1456,6 +1478,8 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
         isPreventa: !!isPreventaOnly,
         bodega: activeSession?.branch || 'Bodega Central',
         branchId: resolveWarehouseId(activeSession?.branch || 'Bodega Central'),
+        establecimiento: activeSession?.estab || sriConfig?.establecimiento || '001',
+        puntoEmision: activeSession?.ptoEmi || sriConfig?.puntoEmision || '001',
         cashSessionId: isPreventaOnly ? '' : (activeSession?.id || ''),
         paymentsBreakdown: isCheckoutOpen ? {
           efectivo: Number(payments.efectivo),
@@ -1744,11 +1768,17 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
 
     // PANTALLA 1: APERTURA DE CAJA (con botón Volver al ERP para no bloquear navegación)
     if (!activeSession) {
+      const assignedEp = getUserAssignedEmissionPoint(posUserProfile);
+      const activePoints = normalizeEmissionPoints(sriConfig || {}).filter((ep) => ep.active !== false);
+      const allowedPoints = assignedEp
+        ? activePoints.filter((ep) => ep.estab === assignedEp.estab && ep.ptoEmi === assignedEp.ptoEmi)
+        : activePoints;
       return (
         <PosOpeningScreen
           openingForm={openingForm}
           setOpeningForm={setOpeningForm}
           warehouses={tenantWarehouses}
+          emissionPoints={allowedPoints.length > 0 ? allowedPoints : activePoints}
           isOpening={isOpeningSession}
           openingError={openingError}
           onSubmit={handleOpenSession}
@@ -1975,6 +2005,11 @@ export default function PosView({ products: propProducts = [], thirdParties, tra
                   title="Registrar Entrada o Salida de Efectivo en Caja"
                 >
                   <Wallet size={15} />
+                  {activeSession.estab && activeSession.ptoEmi && (
+                    <span className="hidden lg:inline font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-[#B3F4CB] text-[#004227]">
+                      {activeSession.estab}-{activeSession.ptoEmi}
+                    </span>
+                  )}
                   <span className="hidden xl:inline max-w-[110px] truncate">{activeSession.branch || 'Caja'}:</span>
                   <span className="font-mono">${liveArqueo.expectedTotals.efectivo.toFixed(2)}</span>
                 </button>

@@ -45,6 +45,7 @@ export function PosOpeningScreen({
   openingForm,
   setOpeningForm,
   warehouses = [],
+  emissionPoints = [],
   isOpening = false,
   openingError = '',
   onSubmit,
@@ -125,6 +126,35 @@ export function PosOpeningScreen({
               placeholder="Nombre del cajero"
             />
           </UiBox>
+
+          {emissionPoints.length > 0 && (
+            <UiBox>
+              <UiLabel size="1" weight="bold" color="gray" highContrast className="block mb-1.5 ml-0.5">
+                Establecimiento / Punto de Emisión SRI *
+              </UiLabel>
+              <UiSelect
+                value={`${openingForm.estab || emissionPoints[0].estab}-${openingForm.ptoEmi || emissionPoints[0].ptoEmi}`}
+                onChange={(e) => {
+                  const [est, pto] = String(e.target.value || '').split('-');
+                  const matched = emissionPoints.find((ep) => ep.estab === est && ep.ptoEmi === pto);
+                  setOpeningForm({
+                    ...openingForm,
+                    estab: est || '001',
+                    ptoEmi: pto || '001',
+                    emissionLabel: matched ? `${matched.estab}-${matched.ptoEmi} • ${matched.nombreComercial || matched.branchName}` : `${est}-${pto}`,
+                  });
+                }}
+                size="2"
+                className="w-full cursor-pointer"
+              >
+                {emissionPoints.map((ep) => (
+                  <option key={ep.id} value={`${ep.estab}-${ep.ptoEmi}`}>
+                    {ep.estab}-{ep.ptoEmi} • {ep.nombreComercial || ep.branchName} ({ep.label})
+                  </option>
+                ))}
+              </UiSelect>
+            </UiBox>
+          )}
 
           <UiBox className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <UiBox>
