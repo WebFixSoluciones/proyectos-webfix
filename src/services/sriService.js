@@ -216,6 +216,76 @@ export function escaparXml(valor) {
     .replace(/'/g, '&apos;');
 }
 
+// Sanitiza texto para cumplir el XSD del SRI (pattern [^\n]* y maxLength estricto)
+export function sanitizarTextoXml(valor, maxLen = 300, fallback = '') {
+  const cleaned = String(valor ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\x00-\x1F\x7F]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const finalVal = (cleaned || fallback).slice(0, maxLen).trim();
+  return escaparXml(finalVal);
+}
+
+export const SRI_RIMPE_EMPRENDEDOR = 'CONTRIBUYENTE RÉGIMEN RIMPE';
+export const SRI_RIMPE_POPULAR = 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE';
+
+// Resuelve el valor exacto permitido por el XSD v1.1.0 del SRI para <contribuyenteRimpe>.
+// Para Régimen General (o valores internos legacy como 'regimen_general' / 'general') devuelve ''
+// para que la etiqueta se omita completamente del XML.
+export function resolveContribuyenteRimpe(emisorConfig = {}) {
+  const rawRimpe = String(emisorConfig?.contribuyenteRimpe || '').trim();
+  const rawTipo = String(emisorConfig?.contribuyenteTipo || '').trim();
+  const rawRegimen = String(emisorConfig?.rucRegimen || '').trim();
+
+  // Si ya trae un literal exacto del XSD y el régimen explícito no lo contradice como general
+  const tipoLower = rawTipo.toLowerCase();
+  const regLower = rawRegimen.toLowerCase();
+  const explicitlyGeneral =
+    (tipoLower === 'general' || tipoLower === 'regimen_general' || tipoLower === 'microempresas') &&
+    !regLower.includes('rimpe');
+
+  if (!explicitlyGeneral) {
+    if (rawRimpe === SRI_RIMPE_POPULAR) return SRI_RIMPE_POPULAR;
+    if (rawRimpe === SRI_RIMPE_EMPRENDEDOR) return SRI_RIMPE_EMPRENDEDOR;
+  }
+
+  const candidate = [rawTipo, rawRegimen, rawRimpe]
+    .filter(Boolean)
+    .map(s => s.toLowerCase())
+    .find(s => s.includes('rimpe') && !s.includes('no rimpe'));
+
+  if (!candidate) return '';
+  if (candidate.includes('popular')) return SRI_RIMPE_POPULAR;
+  return SRI_RIMPE_EMPRENDEDOR;
+}
+
+// Resuelve <agenteRetencion> (solo 1..8 dígitos; nunca booleanos ni 'NO')
+export function resolveAgenteRetencion(emisorConfig = {}) {
+  const rawFlag = emisorConfig?.agenteRetencion;
+  if (rawFlag === false || String(rawFlag ?? '').trim().toUpperCase() === 'NO') return '';
+  const source = emisorConfig?.agenteResolucion || (typeof rawFlag === 'boolean' ? '' : rawFlag);
+  const digits = String(source || '').replace(/\D/g, '').slice(0, 8);
+  return digits;
+}
+
+// Resuelve <contribuyenteEspecial> (XSD SRI exige [A-Za-z0-9]{3,13}; nunca booleanos ni 'NO')
+export function resolveContribuyenteEspecial(emisorConfig = {}) {
+  const rawFlag = emisorConfig?.contribuyenteEspecial;
+  if (!rawFlag || String(rawFlag).trim().toUpperCase() === 'NO') return '';
+  const source = emisorConfig?.especialResolucion || (typeof rawFlag === 'boolean' ? '' : rawFlag);
+  const clean = String(source || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 13);
+  return clean.length >= 3 ? clean : '';
+}
+
+// Normaliza <obligadoContabilidad> a 'SI' o 'NO' soportando booleanos y strings
+export function resolveObligadoContabilidad(value) {
+  if (value === true) return 'SI';
+  if (value === false || value == null) return 'NO';
+  const norm = String(value).trim().toUpperCase();
+  return (norm === 'SI' || norm === 'SÍ' || norm === 'TRUE' || norm === '1') ? 'SI' : 'NO';
+}
+
 // Mapea la tarifa de IVA (%) al codigoPorcentaje oficial del SRI (corrige float 14% y soporta No Objeto/Exento)
 export function codigoPorcentajeIva(tarifa, ivaCategory = '') {
   const cat = String(ivaCategory || '').toLowerCase().trim();
@@ -371,8 +441,8 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
 
     detallesXml += `
     <detalle>
-      <codigoPrincipal>${escaparXml(item.code || `P${idx + 1}`)}</codigoPrincipal>
-      <descripcion>${escaparXml(invoiceDescription(item))}</descripcion>
+      <codigoPrincipal>${sanitizarTextoXml(item.code || `P${idx + 1}`, 25, `P${idx + 1}`)}</codigoPrincipal>
+      <descripcion>${sanitizarTextoXml(invoiceDescription(item), 300, 'Producto o servicio')}</descripcion>
       <cantidad>${cantidad.toFixed(2)}</cantidad>
       <precioUnitario>${precio.toFixed(6)}</precioUnitario>
       <descuento>${lineDiscount.toFixed(2)}</descuento>
@@ -417,21 +487,17 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
   const ptoEmiPadded = String(emisorConfig.puntoEmision || '001').replace(/\D/g, '').padStart(3, '0').slice(-3);
   const buyerRucClean = limpiarIdentificacion(terceroData.ruc) || '9999999999999';
   const buyerTipoId = obtenerTipoIdentificacionSRI({ ...terceroData, ruc: buyerRucClean });
-  const rimpeTag = emisorConfig.contribuyenteRimpe || (
-    String(emisorConfig.rucRegimen || emisorConfig.contribuyenteTipo || '').toLowerCase().includes('rimpe')
-      ? (String(emisorConfig.rucRegimen || emisorConfig.contribuyenteTipo || '').toLowerCase().includes('popular')
-          ? 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE'
-          : 'CONTRIBUYENTE RÉGIMEN RIMPE')
-      : ''
-  );
-  const agenteRetencionTag = emisorConfig.agenteRetencion && String(emisorConfig.agenteRetencion).replace(/\D/g, '')
-    ? `\n    <agenteRetencion>${escaparXml(String(emisorConfig.agenteRetencion).replace(/\D/g, '').slice(0, 8))}</agenteRetencion>`
+  const rimpeVal = resolveContribuyenteRimpe(emisorConfig);
+  const agenteVal = resolveAgenteRetencion(emisorConfig);
+  const especialVal = resolveContribuyenteEspecial(emisorConfig);
+  const agenteRetencionTag = agenteVal
+    ? `\n    <agenteRetencion>${escaparXml(agenteVal)}</agenteRetencion>`
     : '';
-  const contribuyenteRimpeTag = rimpeTag
-    ? `\n    <contribuyenteRimpe>${escaparXml(rimpeTag)}</contribuyenteRimpe>`
+  const contribuyenteRimpeTag = rimpeVal
+    ? `\n    <contribuyenteRimpe>${escaparXml(rimpeVal)}</contribuyenteRimpe>`
     : '';
-  const contribuyenteEspecialTag = emisorConfig.contribuyenteEspecial && String(emisorConfig.contribuyenteEspecial).trim()
-    ? `\n    <contribuyenteEspecial>${escaparXml(String(emisorConfig.contribuyenteEspecial).trim())}</contribuyenteEspecial>`
+  const contribuyenteEspecialTag = especialVal
+    ? `\n    <contribuyenteEspecial>${escaparXml(especialVal)}</contribuyenteEspecial>`
     : '';
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -439,23 +505,23 @@ export function generarFacturaXML(emisorConfig, facturaData, terceroData, items 
   <infoTributaria>
     <ambiente>${emisorConfig.ambiente}</ambiente>
     <tipoEmision>1</tipoEmision>
-    <razonSocial>${escaparXml(emisorConfig.razonSocial)}</razonSocial>
-    <nombreComercial>${escaparXml(emisorConfig.nombreComercial || emisorConfig.razonSocial)}</nombreComercial>
+    <razonSocial>${sanitizarTextoXml(emisorConfig.razonSocial, 300, 'EMISOR')}</razonSocial>
+    <nombreComercial>${sanitizarTextoXml(emisorConfig.nombreComercial || emisorConfig.razonSocial, 300, 'EMISOR')}</nombreComercial>
     <ruc>${escaparXml(limpiarIdentificacion(emisorConfig.ruc))}</ruc>
     <claveAcceso>${claveAcceso}</claveAcceso>
     <codDoc>01</codDoc>
     <estab>${estabPadded}</estab>
     <ptoEmi>${ptoEmiPadded}</ptoEmi>
-    <secuencial>${String(facturaData.secuencial || '1').padStart(9, '0')}</secuencial>
-    <dirMatriz>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirMatriz>${agenteRetencionTag}${contribuyenteRimpeTag}
+    <secuencial>${String(facturaData.secuencial || '1').replace(/\D/g, '').padStart(9, '0').slice(-9)}</secuencial>
+    <dirMatriz>${sanitizarTextoXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz, 300, 'Ecuador')}</dirMatriz>${agenteRetencionTag}${contribuyenteRimpeTag}
   </infoTributaria>
   <infoFactura>
     <fechaEmision>${fechaSRI(facturaData.date)}</fechaEmision>
-    <dirEstablecimiento>${escaparXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz || 'Ecuador')}</dirEstablecimiento>${contribuyenteEspecialTag}
-    <obligadoContabilidad>${emisorConfig.obligadoContabilidad ? 'SI' : 'NO'}</obligadoContabilidad>
+    <dirEstablecimiento>${sanitizarTextoXml(emisorConfig.direccionMatriz || emisorConfig.dirMatriz, 300, 'Ecuador')}</dirEstablecimiento>${contribuyenteEspecialTag}
+    <obligadoContabilidad>${resolveObligadoContabilidad(emisorConfig.obligadoContabilidad)}</obligadoContabilidad>
     <tipoIdentificacionComprador>${buyerTipoId}</tipoIdentificacionComprador>
-    <razonSocialComprador>${escaparXml(terceroData.name || terceroData.razonSocial || 'CONSUMIDOR FINAL')}</razonSocialComprador>
-    <identificacionComprador>${escaparXml(buyerRucClean)}</identificacionComprador>
+    <razonSocialComprador>${sanitizarTextoXml(terceroData.name || terceroData.razonSocial, 300, 'CONSUMIDOR FINAL')}</razonSocialComprador>
+    <identificacionComprador>${escaparXml(buyerRucClean.slice(0, 20))}</identificacionComprador>
     <totalSinImpuestos>${totalSinImpuestos.toFixed(2)}</totalSinImpuestos>
     <totalDescuento>${totalDescuento.toFixed(2)}</totalDescuento>
     <totalConImpuestos>${totalImpuestosXml}
@@ -702,8 +768,8 @@ export function generarLiquidacionXML(emisorConfig, liqData, terceroData, items 
 
     detallesXml += `
     <detalle>
-      <codigoPrincipal>${escaparXml(item.code || `P${idx + 1}`)}</codigoPrincipal>
-      <descripcion>${escaparXml(invoiceDescription(item))}</descripcion>
+      <codigoPrincipal>${sanitizarTextoXml(item.code || `P${idx + 1}`, 25, `P${idx + 1}`)}</codigoPrincipal>
+      <descripcion>${sanitizarTextoXml(invoiceDescription(item), 300, 'Producto o servicio')}</descripcion>
       <cantidad>${cantidad.toFixed(2)}</cantidad>
       <precioUnitario>${precio.toFixed(6)}</precioUnitario>
       <descuento>${lineDiscount.toFixed(2)}</descuento>
@@ -1029,7 +1095,27 @@ export async function simularTransmisionSRI(documentoData, configSRI, onLogUpdat
     const state = elements('estado')[0]?.textContent?.trim();
     const codes = elements('identificador').map(n => n.textContent.trim());
     if (['DEVUELTA', 'DEVUELTO'].includes(state) && !codes.some(c => ['43', '70'].includes(c))) {
-      return { status: 'devuelto', claveAcceso: documentoData.claveAcceso, message: elements('mensaje').filter(n => !Array.from(n.childNodes).some(child => child.nodeType === 1)).map(n => n.textContent).join(' | ') || 'Comprobante devuelto por el SRI.' };
+      const detailedMessages = elements('mensaje')
+        .filter(n => Array.from(n.childNodes).some(child => child.nodeType === 1))
+        .map(n => {
+          const childText = (name) =>
+            [...n.getElementsByTagName('*')].find(el => el.localName === name && !Array.from(el.childNodes).some(c => c.nodeType === 1))?.textContent?.trim() || '';
+          const id = childText('identificador');
+          const msg = childText('mensaje');
+          const info = childText('informacionAdicional');
+          const parts = [id ? `[${id}]` : '', msg, info ? `— ${info}` : ''].filter(Boolean);
+          return parts.join(' ');
+        })
+        .filter(Boolean);
+      const fallbackMessages = elements('mensaje')
+        .filter(n => !Array.from(n.childNodes).some(child => child.nodeType === 1))
+        .map(n => n.textContent.trim())
+        .filter(Boolean);
+      return {
+        status: 'devuelto',
+        claveAcceso: documentoData.claveAcceso,
+        message: (detailedMessages.length ? detailedMessages : fallbackMessages).join(' | ') || 'Comprobante devuelto por el SRI.'
+      };
     }
     if (!['RECIBIDA', 'RECIBIDO', 'DEVUELTA', 'DEVUELTO'].includes(state)) throw new Error('Respuesta de recepción incompleta.');
     log(codes.includes('70') ? 'Clave en procesamiento: se consultará la misma clave.' : 'Consultando la autorización del comprobante.');

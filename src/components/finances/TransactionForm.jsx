@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { doc, getDoc, setDoc, collection, query, where, getDocs, runTransaction } from '../../services/financeStore.js';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
-import { validarIdentificacion, generarFacturaXML, simularTransmisionSRI, consultarRucSri, generarRetencionXML, generarNotaCreditoXML, generarNotaDebitoXML, generarLiquidacionXML, generarGuiaRemisionXML, getEcuadorDateString, getEcuadorTimeString } from '../../services/sriService';
+import { validarIdentificacion, generarFacturaXML, simularTransmisionSRI, consultarRucSri, generarRetencionXML, generarNotaCreditoXML, generarNotaDebitoXML, generarLiquidacionXML, generarGuiaRemisionXML, getEcuadorDateString, getEcuadorTimeString, resolveContribuyenteRimpe } from '../../services/sriService';
 import { firmarComprobanteXML } from '../../services/xadesSigner';
 import { registerTransactionInventory } from '../../services/inventoryLedger';
 import { validateCartStock, taxRateFor, isSellable } from '../../services/productModel';
@@ -1523,7 +1523,7 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             }
           }
 
-          const generators = { factura: generarFacturaXML, retencion: generarRetencionXML, nota_credito: generarNotaCreditoXML, liquidacion: generarLiquidacionXML, guia_remision: generarGuiaRemisionXML };
+          const generators = { factura: generarFacturaXML, retencion: generarRetencionXML, nota_credito: generarNotaCreditoXML, nota_debito: generarNotaDebitoXML, liquidacion: generarLiquidacionXML, guia_remision: generarGuiaRemisionXML };
           const generate = generators[snapshot.documentType || 'factura'];
           if (generate) {
             const effectiveEmitter = {
@@ -1725,7 +1725,7 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             especialResolucion: config.especialResolucion || '',
             agenteRetencion: config.agenteRetencion || false,
             agenteResolucion: config.agenteResolucion || '',
-            contribuyenteRimpe: config.contribuyenteRimpe || 'general',
+            contribuyenteRimpe: resolveContribuyenteRimpe(config),
             telefonoContacto: config.telefonoContacto || config.telefono || '',
             telefono: config.telefono || '',
             ciudad: config.ciudad || 'QUITO',
@@ -1733,7 +1733,7 @@ export default function TransactionForm({ tx, onClose, thirdParties, products = 
             logoUrl: config.logoUrl || config.logo || '',
             ambiente: String(config.ambiente || '1'),
             ...Object.fromEntries(
-              ['ruc', 'razonSocial', 'nombreComercial', 'direccion', 'direccionMatriz', 'dirMatriz', 'establecimiento', 'puntoEmision', 'obligadoContabilidad', 'contribuyenteEspecial', 'ambiente', 'logoUrl', 'logo', 'telefonoContacto', 'telefono', 'ciudad', 'contribuyenteRimpe', 'especialResolucion', 'agenteRetencion', 'agenteResolucion', 'sucursales']
+              ['ruc', 'razonSocial', 'nombreComercial', 'direccion', 'direccionMatriz', 'dirMatriz', 'establecimiento', 'puntoEmision', 'obligadoContabilidad', 'contribuyenteEspecial', 'ambiente', 'logoUrl', 'logo', 'telefonoContacto', 'telefono', 'ciudad', 'especialResolucion', 'agenteRetencion', 'agenteResolucion', 'sucursales']
                 .filter(key => config[key] !== undefined)
                 .map(key => [key, config[key]])
             )

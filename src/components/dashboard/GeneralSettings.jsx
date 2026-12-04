@@ -14,7 +14,7 @@ import { firebaseConfig } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { ref, uploadBytesResumable, getDownloadURL } from'firebase/storage';
 import forge from'node-forge';
-import { consultarRucSri } from'../../services/sriService';
+import { consultarRucSri, resolveContribuyenteRimpe } from'../../services/sriService';
 import confirmAction from'../../services/confirmDialog';
 import FinanceSettings from'../finances/FinanceSettings';
 import SriRecoveryPanel from '../finances/SriRecoveryPanel';
@@ -925,6 +925,10 @@ export default function GeneralSettings({
  rucRegimen: companyProfile.rucRegimen,
  obligadoContabilidad: companyProfile.obligadoContabilidad,
  contribuyenteTipo: companyProfile.contribuyenteTipo,
+ contribuyenteRimpe: resolveContribuyenteRimpe({
+   contribuyenteTipo: companyProfile.contribuyenteTipo,
+   rucRegimen: companyProfile.rucRegimen,
+ }),
  sucursales: companyProfile.sucursales,
  bodegas: companyProfile.bodegas,
  agenteRetencion: companyProfile.agenteRetencion,

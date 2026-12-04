@@ -5,6 +5,7 @@ import { encodeCode128Bars } from '../modules/warehouse/domain/barcodeUtils.js';
 import { useSearchParams } from 'react-router-dom';
 import { Printer, FileText, AlertCircle, RefreshCw } from 'lucide-react';
 import { getAppId } from '../firebase';
+import { resolveContribuyenteRimpe, resolveObligadoContabilidad } from '../services/sriService';
 
 function numeroALetras(num) {
   const unidades = ['SIN', 'UN', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE'];
@@ -478,9 +479,9 @@ export default function PublicRideView() {
                   {emisor.contribuyenteEspecial && (
                     <p><span className="font-bold">Contribuyente Especial Resolución Nro.</span> {emisor.especialResolucion || '3257'}</p>
                   )}
-                  <p><span className="font-bold">Obligado a llevar contabilidad:</span> {emisor.obligadoContabilidad ? 'SÍ' : 'NO'}</p>
+                  <p><span className="font-bold">Obligado a llevar contabilidad:</span> {resolveObligadoContabilidad(emisor.obligadoContabilidad)}</p>
                   {emisor.agenteRetencion && (
-                    <p><span className="font-bold">Gran Contribuyente:</span> {emisor.agenteResolucion || 'NAC-GCR-OIOC21-00000928-E'}</p>
+                    <p><span className="font-bold">Agente de Retención Resolución Nro.</span> {emisor.agenteResolucion || emisor.agenteRetencion}</p>
                   )}
                   <p className="truncate"><span className="font-bold">Dirección Matriz:</span> {emisor.direccionMatriz}</p>
                   {emisor.sucursales && emisor.sucursales.length > 0 && emisor.sucursales[0].direccion !== emisor.direccionMatriz && (
@@ -488,8 +489,8 @@ export default function PublicRideView() {
                   )}
                   <p><span className="font-bold">Teléfono:</span> {emisor.telefonoContacto || emisor.telefono || 'N/D'}</p>
                   <p className="uppercase"><span className="font-bold">Ciudad:</span> {emisorCiudad} - ECUADOR</p>
-                  {emisor.contribuyenteRimpe && emisor.contribuyenteRimpe !== 'general' && (
-                    <p className="mt-0.5"><span className="font-bold uppercase border border-black border-dashed px-1 py-0.2 text-xs">Régimen Rimpe: {emisor.contribuyenteRimpe.replace('_', ' ')}</span></p>
+                  {resolveContribuyenteRimpe(emisor) && (
+                    <p className="mt-0.5"><span className="font-bold uppercase border border-black border-dashed px-1 py-0.2 text-xs">{resolveContribuyenteRimpe(emisor)}</span></p>
                   )}
                 </div>
               </div>
